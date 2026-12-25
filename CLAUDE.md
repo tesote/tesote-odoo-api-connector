@@ -14,6 +14,10 @@ tesote.com Odoo API Connector - Integration between Odoo 18.0 and tesote.com API
 - Webhook support for real-time updates
 - Multi-language support (English/Spanish)
 
+## Finding code: ulsp
+
+Ask the `ulsp` MCP server before a grep and read loop: `explore` for where something is and how it works, `relations` for who calls it. Before you change a symbol run `impact`, and fix the cause its callers share. Grep stays right for strings, comments and config.
+
 ## Key Components
 
 ### Error Tracking (`utils/sentry_config.py`)
