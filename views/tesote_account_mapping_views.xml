@@ -16,7 +16,8 @@
                 <field name="name" readonly="1"/>
                 <field name="tesote_id" readonly="1"/>
                 <field name="bank_name" readonly="1"/>
-                <field name="balance" readonly="1"/>
+                <field name="balance" readonly="1" invisible="not balance_received"/>
+                <field name="balance_received" optional="hide"/>
                 <field name="currency_id" readonly="1"/>
                 <field name="odoo_account_id" options="{'no_create': True}"/>
             </list>

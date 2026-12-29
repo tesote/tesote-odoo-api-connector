@@ -12,6 +12,9 @@ except ImportError:
 
 _logger = get_logger(__name__, category="webhook")
 
+# How long a failed event waits for its next attempt: after the first failure, the second, the rest
+RETRY_DELAYS = (timedelta(minutes=5), timedelta(hours=1), timedelta(hours=6))
+
 
 class TesoteWebhookEvent(models.Model):
     _name = "tesote.webhook.event"
@@ -59,6 +62,11 @@ class TesoteWebhookEvent(models.Model):
     )
     retry_count = fields.Integer(
         string="Retry Count", default=0, help="Number of processing retry attempts"
+    )
+    next_retry_at = fields.Datetime(
+        string="Next Retry At",
+        readonly=True,
+        help="When a failed event is tried again. Empty when its attempts are used up",
     )
     error_message = fields.Text(string="Error Message", help="Error details if processing failed")
     sync_job_id = fields.Char(string="Sync Job ID", help="Reference to triggered sync job")
@@ -110,6 +118,8 @@ class TesoteWebhookEvent(models.Model):
             self.processing_duration = duration_delta.total_seconds() * 1000
             _logger.info(f"Completed webhook {self.event_id} in {self.processing_duration:.2f}ms")
         self.status = "completed"
+        self.error_message = False
+        self.next_retry_at = False
 
     def log_processing_error(self, error):
         """Log processing error details."""
@@ -117,15 +127,38 @@ class TesoteWebhookEvent(models.Model):
         self.error_message = str(error)
         self.status = "failed"
         self.retry_count += 1
+        self.next_retry_at = self._get_next_retry_at()
         _logger.error(f"Failed webhook {self.event_id}: {error}", exc_info=True)
+
+    def _get_next_retry_at(self):
+        """When to try a failed event again, or False after the attempts of its configuration."""
+        if self.retry_count > self.webhook_config_id.retry_max_attempts:
+            return False
+        delay = RETRY_DELAYS[min(self.retry_count, len(RETRY_DELAYS)) - 1]
+        return fields.Datetime.now() + delay
+
+    @api.model
+    def schedule_processing(self):
+        """Run the scheduled action that processes the events now, without waiting for its time."""
+        cron = self.env.ref(
+            "tesote_connector.ir_cron_webhook_process_events", raise_if_not_found=False
+        )
+        if cron:
+            cron.sudo()._trigger()
+        else:
+            _logger.error("The scheduled action that processes webhook events was deleted")
+
+    @api.model
+    def _cron_process_events(self):
+        """Process the new events and the failed ones that are due."""
+        from ..components.webhook_processor import WebhookProcessor
+
+        WebhookProcessor(self.env).process_pending_events()
 
     @api.model
     def check_idempotency(self, event_id):
-        """Check if event has already been processed (idempotency)."""
-        existing = self.search(
-            [("event_id", "=", event_id), ("status", "in", ["completed", "processing"])], limit=1
-        )
-        return bool(existing)
+        """Check if the event was already received. Whatever is left to do for it, is scheduled."""
+        return bool(self.search([("event_id", "=", event_id)], limit=1))
 
     @api.model
     def cleanup_old_events(self, days=90):
@@ -312,180 +345,11 @@ class TesoteWebhookEvent(models.Model):
         return metrics
 
     def process_webhook(self):
-        """Process the webhook event based on its type."""
+        """Process the webhook event now. Returns whether it succeeded."""
         self.ensure_one()
+        from ..components.webhook_processor import WebhookProcessor
 
-        try:
-            self.log_processing_start()
-
-            # Get payload data
-            payload_data = self.get_payload_data()
-
-            if self.event_type == "sync.updates_available":
-                self._process_sync_updates_available(payload_data)
-            elif self.event_type == "accounts.created":
-                self._process_account_created(payload_data)
-            elif self.event_type == "accounts.updated":
-                self._process_account_updated(payload_data)
-            elif self.event_type == "transactions.created":
-                self._process_transaction_created(payload_data)
-            elif self.event_type == "transactions.updated":
-                self._process_transaction_updated(payload_data)
-            else:
-                _logger.warning(f"Unknown webhook event type: {self.event_type}")
-                self.log_processing_error(f"Unknown event type: {self.event_type}")
-                return False
-
-            self.log_processing_complete()
-            return True
-
-        except Exception as e:
-            self.log_processing_error(str(e))
-            return False
-
-    def _process_sync_updates_available(self, payload_data):
-        """
-        Process sync.updates_available webhook event.
-        This triggers a background sync job for the specified account.
-        """
-        try:
-            # Extract account_id from payload
-            data = payload_data.get("data", {})
-            account_id = data.get("id")
-
-            if not account_id:
-                raise ValueError("Missing account ID in webhook payload")
-
-            # Find corresponding tesote account
-            TesoteAccount = self.env["tesote.account"].sudo()
-            account = TesoteAccount.search(
-                [("external_id", "=", account_id), ("backend_id", "=", self.backend_id.id)], limit=1
-            )
-
-            if not account:
-                _logger.warning(f"Account {account_id} not found for sync webhook")
-                # Could create the account here if needed
-                return
-
-            # Log sync details
-            new_count = data.get("new_transactions", 0)
-            modified_count = data.get("modified_transactions", 0)
-            removed_count = data.get("removed_transactions", 0)
-
-            _logger.info(
-                f"Sync updates available for account {account_id}: "
-                f"new={new_count}, modified={modified_count}, removed={removed_count}"
-            )
-
-            # Trigger background sync for this account
-            # Check if queue_job is available
-            if hasattr(account, "with_delay"):
-                # Use queue_job for async sync
-                job = account.with_delay(
-                    description=f"Sync transactions for account {account.name}"
-                ).sync_transactions()
-                if hasattr(job, "uuid"):
-                    self.sync_job_id = str(job.uuid)
-            else:
-                # Direct sync (fallback)
-                account.sync_transactions()
-
-            _logger.info(f"Triggered sync for account {account_id} via webhook {self.event_id}")
-
-        except Exception as e:
-            _logger.error(f"Error processing sync.updates_available webhook: {e}")
-            raise
-
-    def _process_account_created(self, payload_data):
-        """Process accounts.created webhook event."""
-        try:
-            data = payload_data.get("data", {})
-            account_id = data.get("id")
-
-            if not account_id:
-                raise ValueError("Missing account ID in webhook payload")
-
-            # Check if account already exists
-            TesoteAccount = self.env["tesote.account"].sudo()
-            existing = TesoteAccount.search(
-                [("external_id", "=", account_id), ("backend_id", "=", self.backend_id.id)], limit=1
-            )
-
-            if existing:
-                _logger.info(f"Account {account_id} already exists, skipping creation")
-                return
-
-            # Create new account
-            account_vals = {
-                "external_id": account_id,
-                "backend_id": self.backend_id.id,
-                "name": data.get("name", f"Account {account_id}"),
-                "account_type": data.get("type", "checking"),
-                "balance": data.get("balance", 0.0),
-                "currency": data.get("currency", "USD"),
-                "institution_name": data.get("institution_name", ""),
-                "active": data.get("active", True),
-            }
-
-            new_account = TesoteAccount.create(account_vals)
-            _logger.info(f"Created account {new_account.name} from webhook")
-
-        except Exception as e:
-            _logger.error(f"Error processing accounts.created webhook: {e}")
-            raise
-
-    def _process_account_updated(self, payload_data):
-        """Process accounts.updated webhook event."""
-        try:
-            data = payload_data.get("data", {})
-            account_id = data.get("id")
-
-            if not account_id:
-                raise ValueError("Missing account ID in webhook payload")
-
-            # Find existing account
-            TesoteAccount = self.env["tesote.account"].sudo()
-            account = TesoteAccount.search(
-                [("external_id", "=", account_id), ("backend_id", "=", self.backend_id.id)], limit=1
-            )
-
-            if not account:
-                _logger.warning(f"Account {account_id} not found for update webhook")
-                # Could create the account here if needed
-                return
-
-            # Update account fields
-            update_vals = {}
-            if "name" in data:
-                update_vals["name"] = data["name"]
-            if "balance" in data:
-                update_vals["balance"] = data["balance"]
-            if "type" in data:
-                update_vals["account_type"] = data["type"]
-            if "institution_name" in data:
-                update_vals["institution_name"] = data["institution_name"]
-            if "active" in data:
-                update_vals["active"] = data["active"]
-
-            if update_vals:
-                account.write(update_vals)
-                _logger.info(f"Updated account {account.name} from webhook")
-
-        except Exception as e:
-            _logger.error(f"Error processing accounts.updated webhook: {e}")
-            raise
-
-    def _process_transaction_created(self, payload_data):
-        """Process transactions.created webhook event."""
-        _logger.info("Processing transactions.created webhook (not yet implemented)")
-        # This would create a new transaction record
-        pass
-
-    def _process_transaction_updated(self, payload_data):
-        """Process transactions.updated webhook event."""
-        _logger.info("Processing transactions.updated webhook (not yet implemented)")
-        # This would update an existing transaction record
-        pass
+        return WebhookProcessor(self.env).process_event(self.id)
 
     def action_retry(self):
         """Retry processing a failed webhook event."""
@@ -493,12 +357,6 @@ class TesoteWebhookEvent(models.Model):
         if self.status != "failed":
             raise UserError(_("Only failed events can be retried"))
 
-        # Reset status to pending and increment retry count
-        self.status = "pending"
-        self.retry_count += 1
-        self.error_message = False
-
-        # Process the webhook
         return self.process_webhook()
 
     def action_view_payload(self):

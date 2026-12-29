@@ -50,6 +50,7 @@
                         <group string="Processing Status">
                             <field name="status" readonly="1"/>
                             <field name="retry_count" readonly="1"/>
+                            <field name="next_retry_at" readonly="1" invisible="not next_retry_at"/>
                             <field name="sync_job_id" readonly="1" invisible="sync_job_id == False"/>
                             <field name="error_message" readonly="1" invisible="error_message == False" widget="text"/>
                         </group>

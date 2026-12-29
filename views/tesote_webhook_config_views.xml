@@ -36,7 +36,7 @@
                         <group string="Endpoint Configuration">
                             <field name="webhook_url" readonly="1" widget="url" help="Use this URL in your tesote.com webhook settings"/>
                             <field name="webhook_path" readonly="1" help="Internal webhook path"/>
-                            <field name="secret_key" password="True" readonly="1" help="Webhook secret for signature verification"/>
+                            <field name="secret_key" password="True" help="Paste here the secret key that Tesote shows for the webhook"/>
                             <div class="o_field_widget o_field_text">
                                 <button type="object" name="action_show_secret" string="Show Configuration" class="btn btn-sm btn-secondary" icon="fa-eye"/>
                             </div>

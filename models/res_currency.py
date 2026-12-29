@@ -11,6 +11,7 @@ and provides methods to activate currencies for invoicing.
 import logging
 
 from odoo import _, api, fields, models
+from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -48,6 +49,45 @@ class ResCurrency(models.Model):
             count = len(currency.tesote_account_ids)
             currency.tesote_account_count = count
             currency.is_used_by_tesote = count > 0
+
+    def _tesote_convert(self, amount, company, date):
+        """
+        Convert an amount to the company's currency, at Odoo's rate of a date.
+
+        ``_convert`` does not tell when there is no rate: it uses 1, or a later rate. An entry must
+        not be posted from either.
+
+        Raises:
+            UserError: If the currency has no rate on that date or before
+        """
+        self.ensure_one()
+        if not self._tesote_has_rate(company, date):
+            raise UserError(self._tesote_no_rate_message(date))
+        return self._convert(amount, company.currency_id, company, date)
+
+    def _tesote_has_rate(self, company, date):
+        """Whether Odoo knows a rate for the company on that date or before."""
+        if self == company.currency_id:
+            return True
+        return bool(
+            self.env["res.currency.rate"]
+            .sudo()
+            .search_count(
+                [
+                    ("currency_id", "=", self.id),
+                    ("company_id", "in", (False, company.root_id.id)),
+                    ("name", "<=", date),
+                ],
+                limit=1,
+            )
+        )
+
+    def _tesote_no_rate_message(self, date):
+        return _(
+            "Odoo has no exchange rate for %(currency)s on %(date)s or before",
+            currency=self.name,
+            date=date,
+        )
 
     def action_activate_for_invoicing(self):
         """

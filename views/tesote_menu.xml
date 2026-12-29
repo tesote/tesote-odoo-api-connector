@@ -20,7 +20,8 @@
         name="API Settings"
         parent="menu_tesote_configuration"
         action="action_tesote_backend_open"
-        sequence="10"/>
+        sequence="10"
+        groups="account.group_account_manager"/>
 
     <!-- Account Mapping Menu -->
     <menuitem

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copyright 2024 tesote.com
      License LGPL-3.0 or later (http://www.gnu.org/licenses/lgpl.html) -->
-<odoo>
+<!-- noupdate: the settings of the backend switch these on and set their interval. Without it every
+     update of the module switches the automatic sync off -->
+<odoo noupdate="1">
     <!-- Scheduled Transaction Sync -->
     <record id="ir_cron_tesote_sync_transactions" model="ir.cron">
         <field name="name">Tesote: Sync Transactions</field>

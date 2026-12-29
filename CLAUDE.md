@@ -42,7 +42,8 @@ Ask the `ulsp` MCP server before a grep and read loop: `explore` for where somet
 - `binder.py` - Maps tesote.com IDs ↔ Odoo IDs
 - `mapper.py` - Data transformation between formats
 - `importer.py` - Handles sync response (added/modified/removed)
-- `webhook_processor.py` - Handles real-time webhook event processing
+- `transaction_sync.py` - Reads the transactions page by page, for every path that syncs them
+- `webhook_processor.py` - Processes the stored webhook events, from a scheduled action
 
 ### Webhooks
 - `tesote_webhook_config.py` - Webhook configuration (singleton pattern)
@@ -119,13 +120,20 @@ uv run pre-commit run --all-files
 
 ## Testing
 
-The module includes unit tests that can run without Odoo installation by mocking Odoo dependencies.
+There are two suites:
+
+- `tests/test_*.py` run with pytest and mock Odoo. Fast, but a mock accepts any field and any method.
+- `tests/real_odoo/` runs in a real Odoo 18 with a database: `bin/test-odoo` (needs Docker, about two minutes). Whatever depends on Odoo itself (fields, currencies, access rights, commits, views) is tested there. A new module must be imported in `tests/__init__.py`.
 
 ### Running Tests
 
 ```bash
-# Run all tests (112 tests)
+# Run all tests with Odoo mocked
 uv run pytest
+
+# Run the tests in a real Odoo 18, all or some
+bin/test-odoo
+bin/test-odoo :TestBalanceEntry
 
 # Run with verbose output
 uv run pytest -v
@@ -179,11 +187,12 @@ This allows running tests in any Python environment without Odoo installation.
 1. **No v1 code** - Only v2 API is supported
 2. **Test First** - TDD approach with pytest
 3. **SOLID Principles** - Single responsibility, open/closed, etc.
-4. **Cursor Management** - Always update and store cursors after sync
+4. **Cursor Management** - Sync only through `TransactionSync`: it commits each page with its cursor
 5. **Singleton Backend** - Only one backend configuration allowed
 6. **Date Handling** - Convert ISO dates with timezone to Odoo format
 7. **Webhook Security** - Always verify HMAC-SHA256 signatures and check idempotency
-8. **File Size Limit** - Keep files under 500 LOC when possible. If a file exceeds 500 lines, split into smaller modules using OOP principles. Only exceed this limit when splitting would create unnecessary complexity.
+8. **Money** - An amount has a currency. Convert only with `res.currency._tesote_convert`, which refuses when Odoo has no rate
+9. **File Size Limit** - Keep files under 500 LOC when possible. If a file exceeds 500 lines, split into smaller modules using OOP principles. Only exceed this limit when splitting would create unnecessary complexity.
 
 ## Internationalization (i18n)
 

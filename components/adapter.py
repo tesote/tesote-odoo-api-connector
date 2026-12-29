@@ -183,7 +183,7 @@ class TesoteAdapter:
         if not self._session:
             self._session = requests.Session()
             # Get module version from manifest
-            module_version = getattr(self.backend, "_module_version", "18.0.1.0.0")
+            module_version = getattr(self.backend, "_module_version", "18.0.1.1.0")
             self._session.headers.update(
                 {
                     "Authorization": f"Bearer {self.api_token}",
@@ -509,7 +509,9 @@ class TesoteAdapter:
         Returns:
             Account details dictionary
         """
-        return self._request("GET", "account_detail", account_id=account_id)
+        result = self._request("GET", "account_detail", account_id=account_id)
+        # API v2 wraps the account: {"account": {...}}
+        return result.get("account", result)
 
     def sync_transactions(
         self, tesote_account_id: str, cursor: str | None = None, count: int = 100

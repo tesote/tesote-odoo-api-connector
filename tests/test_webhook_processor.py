@@ -1,455 +1,157 @@
 import unittest
 from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, patch
 
 # Import mocking setup (sets up all Odoo mocks)
 import tests.conftest  # noqa: F401
+from components.webhook_processor import WebhookProcessor
 
 
 class TestWebhookProcessor(unittest.TestCase):
-    """Test webhook processor component."""
+    """Test webhook processor component. tests/real_odoo processes the events in a database."""
 
     def setUp(self):
         super().setUp()
-
-        # Create mock env
-        self.env = Mock()
-        self.env.__getitem__ = Mock(side_effect=self._mock_env_getitem)
-
-        # Set up model mocks
-        self.webhook_event_model = Mock()
-        self.account_model = Mock()
-        self.transaction_model = Mock()
-
-        from components.webhook_processor import WebhookProcessor
-
+        self.env = MagicMock()
         self.processor = WebhookProcessor(self.env)
 
-        self.backend = Mock()
-        self.backend.id = 1
-        self.backend.name = "Test Backend"
+        self.event = MagicMock(id=1, event_type="accounts.created")
+        self.event.get_payload_data.return_value = {"data": {"id": "acc_1"}}
+        self.backend = self.event.backend_id
+        self.event_model = self.env["tesote.webhook.event"].sudo.return_value
+        self.event_model.browse.return_value = self.event
+        self.accounts = self.backend.env["tesote.account"].with_context.return_value.search
 
-        self.webhook_event = Mock()
-        self.webhook_event.id = 1
-        self.webhook_event.event_id = "evt_123abc"
-        self.webhook_event.event_type = "sync.updates_available"
-        self.webhook_event.backend_id = self.backend
-        self.webhook_event.retry_count = 0
-        self.webhook_event.exists.return_value = True
+        for name in ("TesoteAccountImporter", "TransactionSync", "TesoteAdapter"):
+            patcher = patch(f"components.webhook_processor.{name}")
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+        self.sync = self.TransactionSync.return_value.run
+        self.sync.return_value = MagicMock(failures=[], unfinished=[])
 
-    def _mock_env_getitem(self, model_name):
-        """Mock env[] access."""
-        mock_model = Mock()
-        mock_model.sudo.return_value = mock_model  # Make sudo() return itself
+    def process(self, event_type, data):
+        self.event.event_type = event_type
+        self.event.get_payload_data.return_value = {"data": data}
+        return self.processor.process_event(1)
 
-        if model_name == "tesote.webhook.event":
-            mock_model.browse = self.webhook_event_model.browse
-            mock_model.search = self.webhook_event_model.search
-            return mock_model
-        elif model_name == "tesote.account":
-            mock_model.search = self.account_model.search
-            mock_model.create = self.account_model.create
-            return mock_model
-        elif model_name == "tesote.transaction":
-            mock_model.search = self.transaction_model.search
-            mock_model.create = self.transaction_model.create
-            return mock_model
-        return mock_model
-
-    def test_process_event_success(self):
-        """Test successful webhook event processing."""
-        self.webhook_event.get_payload_data.return_value = {
-            "data": {
-                "id": "acc_123",
-                "new_transactions": 5,
-                "modified_transactions": 2,
-                "removed_transactions": 1,
-            }
-        }
-
-        account = Mock()
-        account.id = 1
-        account.name = "Test Account"
-
-        backend = Mock()
-        backend.id = 1
-        backend.sync_transactions_v2 = Mock()
-        self.webhook_event.backend_id = backend
-
-        # Mock with_delay on backend
-        job = Mock()
-        job.uuid = "job_uuid_test"
-        backend.with_delay = Mock()
-        backend.with_delay.return_value.sync_transactions_v2 = Mock(return_value=job)
-
-        self.webhook_event_model.browse.return_value = self.webhook_event
-        self.account_model.search.return_value = account
-
-        result = self.processor.process_event(1)
-
-        self.assertTrue(result)
-        self.webhook_event.log_processing_start.assert_called_once()
-        self.webhook_event.log_processing_complete.assert_called_once()
-        # The sync_transactions_v2 is called on backend via with_delay
-        backend.with_delay.assert_called()
-
-    def test_process_event_not_found(self):
+    def test_event_not_found(self):
         """Test processing non-existent webhook event."""
-        self.webhook_event.exists.return_value = False
+        self.event.exists.return_value = False
 
-        self.webhook_event_model.browse.return_value = self.webhook_event
+        self.assertFalse(self.processor.process_event(999))
 
-        result = self.processor.process_event(999)
+    def test_accounts_are_imported_from_the_api(self):
+        """Test that created and updated accounts take the path of the import."""
+        payloads = [
+            {"id": "acc_1", "account_name": "Account", "account_type": "checking"},
+            {"account_id": "acc_1", "account_name": "Account", "currency": "USD"},
+        ]
+        for event_type in ("accounts.created", "accounts.updated"):
+            for data in payloads:
+                with self.subTest(event_type=event_type, data=data):
+                    self.assertTrue(self.process(event_type, data))
 
-        self.assertFalse(result)
+                    self.TesoteAccountImporter.assert_called_with(self.backend.env, self.backend.id)
+                    self.TesoteAccountImporter.return_value.run.assert_called_with(
+                        "acc_1", self.TesoteAdapter.return_value
+                    )
+        self.assertEqual(self.event.log_processing_complete.call_count, 4)
 
-    def test_handle_sync_updates_with_delay(self):
-        """Test sync.updates_available webhook with queue_job."""
-        payload_data = {
-            "data": {
-                "id": "acc_456",
-                "new_transactions": 10,
-                "modified_transactions": 5,
-                "removed_transactions": 2,
-            }
-        }
+    def test_transactions_are_synced(self):
+        """Test the events that say an account has new transactions."""
+        for event_type, data in (
+            ("sync.updates_available", {"id": "acc_1", "new_transactions": 2}),
+            ("transactions.created", {"id": "tr_1", "account_id": "acc_1"}),
+            ("transactions.updated", {"id": "tr_1", "account_id": "acc_1"}),
+        ):
+            with self.subTest(event_type=event_type):
+                self.assertTrue(self.process(event_type, data))
 
-        account = Mock()
-        account.id = 2
-        account.name = "Account 456"
+                self.assertIn(("tesote_id", "=", "acc_1"), self.accounts.call_args[0][0])
+                self.sync.assert_called_with(self.accounts.return_value)
+        self.TesoteAccountImporter.assert_not_called()
 
-        backend = Mock()
-        backend.id = 1
-        job = Mock()
-        job.uuid = "job_uuid_123"
-        backend.with_delay = Mock()
-        backend.with_delay.return_value.sync_transactions_v2 = Mock(return_value=job)
-        self.webhook_event.backend_id = backend
+    def test_an_unknown_account_is_imported_before_its_transactions(self):
+        """Test sync.updates_available when the account does not exist."""
+        account = MagicMock()
+        self.accounts.side_effect = [None, account]
 
-        self.account_model.search.return_value = account
+        self.assertTrue(self.process("sync.updates_available", {"id": "acc_1"}))
 
-        self.processor._handle_sync_updates(self.webhook_event, payload_data)
+        self.TesoteAccountImporter.return_value.run.assert_called_once()
+        self.sync.assert_called_once_with(account)
 
-        backend.with_delay.assert_called_once()
-        self.assertEqual(self.webhook_event.sync_job_id, "job_uuid_123")
+    def test_an_archived_account_is_left_alone(self):
+        """Test that its transactions are not synced, as in the scheduled sync."""
+        self.accounts.return_value = MagicMock(active=False)
 
-    def test_handle_sync_updates_account_not_found(self):
-        """Test sync.updates_available when account doesn't exist."""
-        payload_data = {"data": {"id": "acc_notfound", "new_transactions": 1}}
+        self.assertTrue(self.process("sync.updates_available", {"id": "acc_1"}))
 
-        self.account_model.search.return_value = None
+        self.sync.assert_not_called()
 
-        with patch.object(self.processor, "_fetch_and_create_account") as mock_fetch:
-            mock_fetch.return_value = None
+    def test_an_unfinished_sync_stays_pending(self):
+        """Test that the next run continues a long backlog."""
+        self.sync.return_value = MagicMock(failures=[], unfinished=["Account: stopped"])
 
-            with self.assertRaises(ValueError) as ctx:
-                self.processor._handle_sync_updates(self.webhook_event, payload_data)
+        self.assertTrue(self.process("sync.updates_available", {"id": "acc_1"}))
 
-            self.assertIn("Could not find or create account", str(ctx.exception))
+        self.assertEqual(self.event.status, "pending")
+        self.event.log_processing_complete.assert_not_called()
 
-    def test_handle_account_created(self):
-        """Test accounts.created webhook processing."""
-        payload_data = {
-            "data": {
-                "id": "acc_new",
-                "name": "New Account",
-                "type": "savings",
-                "balance": 1000.00,
-                "currency": "USD",
-                "institution_name": "Test Bank",
-                "active": True,
-                "sync_required": True,
-            }
-        }
+    def test_failures_are_recorded_after_a_rollback(self):
+        """Test everything that makes an event fail."""
+        self.sync.return_value = MagicMock(failures=["Account: 502"], unfinished=[])
+        for event_type, data, message in (
+            ("sync.updates_available", {"id": "acc_1"}, "Account: 502"),
+            ("sync.updates_available", {"new_transactions": 1}, "Missing account ID"),
+            ("transactions.created", {"id": "tr_1"}, "Missing account ID"),
+            ("unknown", {"id": "acc_1"}, "Unknown event type"),
+        ):
+            with self.subTest(event_type=event_type, data=data):
+                self.env.cr.reset_mock()
 
-        new_account = Mock(spec=["id", "name"])  # Use spec to limit attributes
-        new_account.id = 3
-        new_account.name = "New Account"
+                self.assertFalse(self.process(event_type, data))
 
-        backend = Mock(
-            spec=["id", "sync_transactions_v2"]
-        )  # Use spec to limit attributes (no with_delay)
-        backend.id = 1
-        backend.sync_transactions_v2 = Mock()
-        self.webhook_event.backend_id = backend
-
-        self.account_model.search.return_value = None
-        self.account_model.create.return_value = new_account
-
-        self.processor._handle_account_created(self.webhook_event, payload_data)
-
-        self.account_model.create.assert_called_once()
-        # Since sync_required is True and no with_delay, sync should be called directly on backend
-        backend.sync_transactions_v2.assert_called_once_with(account_ids=[new_account.id])
-
-    def test_handle_account_created_already_exists(self):
-        """Test accounts.created when account already exists."""
-        payload_data = {
-            "data": {"id": "acc_existing", "name": "Existing Account", "balance": 2000.00}
-        }
-
-        existing_account = Mock()
-        existing_account.id = 4
-        existing_account.name = "Existing Account"
-
-        self.account_model.search.return_value = existing_account
-
-        with patch.object(self.processor, "_update_account_from_data") as mock_update:
-            self.processor._handle_account_created(self.webhook_event, payload_data)
-
-            mock_update.assert_called_once_with(existing_account, payload_data["data"])
-
-    def test_handle_account_updated(self):
-        """Test accounts.updated webhook processing."""
-        payload_data = {
-            "data": {
-                "id": "acc_update",
-                "name": "Updated Account",
-                "balance": 5000.00,
-                "balance_changed": True,
-            }
-        }
-
-        account = Mock()
-        account.id = 5
-        account.name = "Account to Update"
-
-        backend = Mock()
-        backend.id = 1
-        backend.with_delay = Mock()
-        backend.with_delay.return_value.sync_transactions_v2 = Mock()
-        self.webhook_event.backend_id = backend
-
-        self.account_model.search.return_value = account
-
-        with patch.object(self.processor, "_update_account_from_data") as mock_update:
-            self.processor._handle_account_updated(self.webhook_event, payload_data)
-
-            mock_update.assert_called_once()
-            backend.with_delay.assert_called_once()
-
-    def test_handle_transaction_created(self):
-        """Test transactions.created webhook processing."""
-        payload_data = {
-            "data": {
-                "id": "tr_new",
-                "account_id": "acc_123",
-                "description": "New Transaction",
-                "amount": -50.00,
-                "date": "2023-08-27T10:30:00Z",
-                "status": "pending",
-                "category": "Food",
-                "merchant_name": "Restaurant ABC",
-            }
-        }
-
-        account = Mock()
-        account.id = 6
-        account.name = "Account 123"
-
-        new_transaction = Mock()
-        new_transaction.id = 1
-        new_transaction.name = "New Transaction"
-
-        self.account_model.search.return_value = account
-        self.transaction_model.search.return_value = None
-        self.transaction_model.create.return_value = new_transaction
-
-        self.processor._handle_transaction_created(self.webhook_event, payload_data)
-
-        self.transaction_model.create.assert_called_once()
-
-    def test_handle_transaction_updated(self):
-        """Test transactions.updated webhook processing."""
-        payload_data = {
-            "data": {
-                "id": "tr_update",
-                "status": "completed",
-                "amount": -75.00,
-                "description": "Updated Description",
-                "category": "Entertainment",
-            }
-        }
-
-        transaction = Mock()
-        transaction.id = 2
-        transaction.name = "Transaction to Update"
-        transaction.write = Mock()
-
-        self.transaction_model.search.return_value = transaction
-
-        self.processor._handle_transaction_updated(self.webhook_event, payload_data)
-
-        transaction.write.assert_called_once()
-        write_vals = transaction.write.call_args[0][0]
-        self.assertEqual(write_vals["status"], "completed")
-        self.assertEqual(write_vals["amount"], -75.00)
-
-    def test_retry_logic(self):
-        """Test webhook retry scheduling."""
-        self.webhook_event.retry_count = 1
-        self.webhook_event.event_id = "evt_retry"
-        self.webhook_event.with_delay = Mock()
-        self.webhook_event.with_delay.return_value.process_webhook = Mock()
-
-        from unittest.mock import patch
-
-        with patch("components.webhook_processor.datetime") as mock_datetime:
-            mock_datetime.now.return_value = datetime(2023, 8, 27, 10, 0, 0)
-            mock_datetime.fromisoformat = datetime.fromisoformat
-
-            self.processor._schedule_retry(self.webhook_event)
-
-            self.webhook_event.with_delay.assert_called_once()
-
-            kwargs = self.webhook_event.with_delay.call_args[1]
-            eta = kwargs.get("eta")
-            # Second retry should have 5 minute delay (300 seconds)
-            expected_eta = datetime(2023, 8, 27, 10, 0, 0) + timedelta(seconds=300)
-            self.assertEqual(eta, expected_eta)
-
-    def test_should_retry(self):
-        """Test retry decision logic."""
-        self.webhook_event.retry_count = 0
-        self.assertTrue(self.processor._should_retry(self.webhook_event))
-
-        self.webhook_event.retry_count = 2
-        self.assertTrue(self.processor._should_retry(self.webhook_event))
-
-        self.webhook_event.retry_count = 3
-        self.assertFalse(self.processor._should_retry(self.webhook_event))
+                self.assertIn(message, self.event.log_processing_error.call_args[0][0])
+                self.assertEqual(
+                    [name for name, _args, _kwargs in self.env.cr.mock_calls],
+                    ["commit", "rollback", "commit"],
+                )
 
     def test_process_pending_events(self):
-        """Test batch processing of pending events."""
-        event1 = Mock()
-        event1.id = 1
-        event2 = Mock()
-        event2.id = 2
-        event3 = Mock()
-        event3.id = 3
+        """Test which events a run takes, and that all are processed."""
+        now = datetime(2024, 1, 1, 10, 0, 0)
+        interrupted = MagicMock()
+        waiting = [MagicMock(id=number) for number in (1, 2, 3)]
+        self.event_model.search.side_effect = [[interrupted], waiting]
+        self.event_model.search_count.return_value = 0
 
-        self.webhook_event_model.search.return_value = [event1, event2, event3]
-
-        with patch.object(self.processor, "process_event") as mock_process:
-            mock_process.side_effect = [True, False, True]
-
+        with (
+            patch.object(self.processor, "process_event", side_effect=[True, False, True]),
+            patch("components.webhook_processor.fields.Datetime.now", return_value=now),
+        ):
             result = self.processor.process_pending_events(limit=10)
 
-            self.assertEqual(result["processed"], 2)
-            self.assertEqual(result["failed"], 1)
-            self.assertEqual(mock_process.call_count, 3)
+        self.assertEqual(result, {"processed": 2, "failed": 1})
+        interrupted.log_processing_error.assert_called_once()
+        interrupted_domain, due_domain = (
+            search.args[0] for search in self.event_model.search.call_args_list
+        )
+        self.assertIn(("processing_started_at", "<", now - timedelta(hours=1)), interrupted_domain)
+        self.assertIn(("next_retry_at", "<=", now), due_domain)
+        self.event_model.schedule_processing.assert_not_called()
 
-    def test_prepare_account_values(self):
-        """Test account value preparation from webhook data."""
-        data = {
-            "id": "acc_test",
-            "name": "Test Account",
-            "type": "checking",
-            "balance": 1500.00,
-            "currency": "EUR",
-            "institution_name": "Test Bank EU",
-            "active": True,
-            "sync_required": True,
-        }
+    def test_a_run_that_takes_too_long_leaves_the_rest_to_the_next(self):
+        """Test the limit in time."""
+        waiting = [MagicMock(id=number) for number in (1, 2, 3)]
+        self.event_model.search.side_effect = [[], waiting]
+        self.event_model.search_count.return_value = 1
 
-        values = self.processor._prepare_account_values(data, self.backend)
+        with (
+            patch.object(self.processor, "process_event", return_value=True),
+            patch("components.webhook_processor.time.monotonic", side_effect=[0, 30, 61]),
+        ):
+            result = self.processor.process_pending_events()
 
-        self.assertEqual(values["tesote_id"], "acc_test")
-        self.assertEqual(values["name"], "Test Account")
-        self.assertEqual(values["account_type"], "checking")
-        self.assertEqual(values["balance"], 1500.00)
-        self.assertEqual(values["currency"], "EUR")
-        self.assertEqual(values["institution_name"], "Test Bank EU")
-        self.assertTrue(values["active"])
-        self.assertIsNotNone(values["last_sync"])
-
-    def test_prepare_transaction_values(self):
-        """Test transaction value preparation from webhook data."""
-        account = Mock()
-        account.id = 10
-
-        data = {
-            "id": "tr_test",
-            "description": "Test Transaction",
-            "amount": -25.50,
-            "date": "2023-08-27T15:30:00Z",
-            "status": "completed",
-            "category": "Shopping",
-            "merchant_name": "Store XYZ",
-            "type": "debit",
-        }
-
-        values = self.processor._prepare_transaction_values(data, account)
-
-        self.assertEqual(values["tesote_id"], "tr_test")
-        self.assertEqual(values["account_id"], 10)
-        self.assertEqual(values["name"], "Test Transaction")
-        self.assertEqual(values["amount"], -25.50)
-        self.assertEqual(values["status"], "completed")
-        self.assertEqual(values["category"], "Shopping")
-        self.assertEqual(values["merchant_name"], "Store XYZ")
-
-    def test_update_account_from_data(self):
-        """Test updating account from webhook data."""
-        account = Mock()
-        account.name = "Old Name"
-        account.balance = 100.00
-        account.account_type = "checking"
-        account.institution_name = "Old Bank"
-        account.active = True
-        account.write = Mock()
-
-        data = {
-            "name": "New Name",
-            "balance": 200.00,
-            "type": "savings",
-            "institution_name": "New Bank",
-            "active": False,
-        }
-
-        self.processor._update_account_from_data(account, data)
-
-        account.write.assert_called_once()
-        update_vals = account.write.call_args[0][0]
-
-        self.assertEqual(update_vals["name"], "New Name")
-        self.assertEqual(update_vals["balance"], 200.00)
-        self.assertEqual(update_vals["account_type"], "savings")
-        self.assertEqual(update_vals["institution_name"], "New Bank")
-        self.assertFalse(update_vals["active"])
-
-    def test_fetch_and_create_account(self):
-        """Test fetching account from API and creating it."""
-        account_id = "acc_fetch"
-
-        self.backend.api_url = "https://api.tesote.com"
-        self.backend.api_key = "test_api_key"
-
-        new_account = Mock()
-        new_account.id = 20
-
-        self.account_model.create.return_value = new_account
-
-        # Mock the TesoteAdapter import inside the method
-        with patch("components.adapter.TesoteAdapter") as MockAdapter:
-            mock_adapter = Mock()
-            MockAdapter.return_value = mock_adapter
-            mock_adapter._call_api.return_value = {
-                "data": {
-                    "id": "acc_fetch",
-                    "name": "Fetched Account",
-                    "type": "checking",
-                    "balance": 3000.00,
-                    "currency": "USD",
-                    "institution_name": "API Bank",
-                    "active": True,
-                }
-            }
-
-            result = self.processor._fetch_and_create_account(account_id, self.backend)
-
-            self.account_model.create.assert_called_once()
-            create_vals = self.account_model.create.call_args[0][0]
-            self.assertEqual(create_vals["tesote_id"], "acc_fetch")
-            self.assertEqual(create_vals["name"], "Fetched Account")
-            self.assertEqual(result, new_account)
+        self.assertEqual(result["processed"], 2)
+        self.event_model.schedule_processing.assert_called_once()

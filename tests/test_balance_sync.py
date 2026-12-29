@@ -69,11 +69,11 @@ class TestSyncBalanceToOdoo:
         account.odoo_account_id = Mock()
         account.odoo_account_id.id = 10
 
-        # Set up matching currencies to pass currency validation
-        usd_currency = Mock(id=1, name="USD")
-        account.currency_id = usd_currency
-        account.odoo_account_id.currency_id = usd_currency
-        account.odoo_account_id.company_id = Mock(currency_id=usd_currency)
+        currency = Mock(id=1)
+        currency.round = lambda amount: round(amount, 2)
+        currency.is_zero = lambda amount: abs(amount) < 0.005
+        account._get_odoo_account_currency = Mock(return_value=currency)
+        account._balance_entry_obstacle = Mock(return_value=False)
 
         backend = Mock()
         backend.suspense_account_id = Mock()
@@ -131,7 +131,7 @@ class TestSyncBalanceToOdoo:
         """Test that sync is skipped for differences smaller than 0.01."""
         from models.tesote_account import TesoteAccount
 
-        mock_account.balance = 1000.005
+        mock_account.balance = 1000.004
         mock_account._get_odoo_account_balance = Mock(return_value=1000.0)
         mock_account.sync_balance_to_odoo = TesoteAccount.sync_balance_to_odoo.__get__(
             mock_account, TesoteAccount
@@ -141,21 +141,18 @@ class TestSyncBalanceToOdoo:
 
         assert result is False
 
-    def test_sync_balance_skips_currency_mismatch(self, mock_account):
-        """Test that sync is skipped when currencies don't match."""
+    def test_sync_balance_posts_nothing_when_there_is_an_obstacle(self, mock_account):
+        """Test that no entry is created when a balance entry cannot be posted."""
         from models.tesote_account import TesoteAccount
 
-        # Set up different currencies
-        eur_currency = Mock(id=2, name="EUR")
-        mock_account.currency_id = eur_currency  # Tesote account in EUR
-
+        mock_account._balance_entry_obstacle = Mock(return_value="No rate")
+        mock_account._create_balance_adjustment = Mock()
         mock_account.sync_balance_to_odoo = TesoteAccount.sync_balance_to_odoo.__get__(
             mock_account, TesoteAccount
         )
 
-        result = mock_account.sync_balance_to_odoo()
-
-        assert result is False
+        assert mock_account.sync_balance_to_odoo() is False
+        mock_account._create_balance_adjustment.assert_not_called()
 
     def test_sync_balance_creates_adjustment_for_positive_diff(self, mock_account):
         """Test that adjustment is created when Tesote > Odoo balance."""
@@ -222,57 +219,38 @@ class TestGetOdooAccountBalance:
 
         assert result == 0.0
 
-    def test_calculates_balance_from_move_lines(self):
-        """Test that balance is calculated from account.move.line entries."""
+    @pytest.mark.parametrize(
+        ("own_currency", "total"),
+        [(False, "balance:sum"), (True, "amount_currency:sum")],
+    )
+    @pytest.mark.parametrize(("answer", "expected"), [(1000.0, 1000.0), (False, 0.0)])
+    def test_adds_up_the_lines_in_the_currency_of_the_account(
+        self, own_currency, total, answer, expected
+    ):
+        """Test which lines are added up, and in which currency."""
         from models.tesote_account import TesoteAccount
 
+        company_currency, account_currency = Mock(id=1), Mock(id=2)
         account = Mock(spec=TesoteAccount)
         account.ensure_one = Mock()
         account.odoo_account_id = Mock(id=10)
-
-        # Mock the read_group result
+        account.backend_id = Mock(company_id=Mock(id=3, currency_id=company_currency))
+        account._get_odoo_account_currency = Mock(
+            return_value=account_currency if own_currency else company_currency
+        )
         move_line_model = MagicMock()
-        move_line_model.read_group = Mock(return_value=[{"debit": 1500.0, "credit": 500.0}])
+        move_line_model._read_group = Mock(return_value=[(answer,)])
         account.env = MagicMock()
         account.env.__getitem__ = Mock(return_value=move_line_model)
 
-        account._get_odoo_account_balance = TesoteAccount._get_odoo_account_balance.__get__(
-            account, TesoteAccount
-        )
+        assert TesoteAccount._get_odoo_account_balance(account) == expected
 
-        result = account._get_odoo_account_balance()
-
-        # Balance = debit - credit = 1500 - 500 = 1000
-        assert result == 1000.0
-
-        # Verify read_group was called with correct parameters
-        move_line_model.read_group.assert_called_once()
-        call_args = move_line_model.read_group.call_args
-        domain = call_args[1]["domain"] if "domain" in call_args[1] else call_args[0][0]
+        domain = move_line_model._read_group.call_args[0][0]
         assert ("account_id", "=", 10) in domain
         assert ("parent_state", "=", "posted") in domain
-
-    def test_returns_zero_when_no_move_lines(self):
-        """Test that method returns 0.0 when no move lines exist."""
-        from models.tesote_account import TesoteAccount
-
-        account = Mock(spec=TesoteAccount)
-        account.ensure_one = Mock()
-        account.odoo_account_id = Mock(id=10)
-
-        # Mock empty read_group result
-        move_line_model = MagicMock()
-        move_line_model.read_group = Mock(return_value=[])
-        account.env = MagicMock()
-        account.env.__getitem__ = Mock(return_value=move_line_model)
-
-        account._get_odoo_account_balance = TesoteAccount._get_odoo_account_balance.__get__(
-            account, TesoteAccount
-        )
-
-        result = account._get_odoo_account_balance()
-
-        assert result == 0.0
+        assert ("company_id", "child_of", 3) in domain
+        assert (("currency_id", "=", 2) in domain) is own_currency
+        assert move_line_model._read_group.call_args[1]["aggregates"] == [total]
 
 
 class TestGetAdjustmentJournal:
@@ -354,108 +332,30 @@ class TestGetAdjustmentJournal:
 class TestCreateBalanceAdjustment:
     """Test _create_balance_adjustment functionality."""
 
-    @pytest.fixture
-    def mock_account(self):
-        """Create a mock TesoteAccount for adjustment tests."""
+    @pytest.mark.parametrize(("amount", "converted"), [(30_000.0, 100.0), (-30_000.0, -100.0)])
+    def test_both_lines_carry_the_amount_and_its_converted_value(self, amount, converted):
+        """Test that the lines balance in both currencies."""
         from models.tesote_account import TesoteAccount
 
         account = Mock(spec=TesoteAccount)
         account.ensure_one = Mock()
         account.name = "Test Account"
         account.tesote_id = "acc_123"
-
-        # Set up currencies
-        usd_currency = Mock(id=1, name="USD")
-        eur_currency = Mock(id=2, name="EUR")
-
-        account.odoo_account_id = Mock()
-        account.odoo_account_id.id = 10
-        account.odoo_account_id.currency_id = usd_currency
-
-        backend = Mock()
-        backend.company_id = Mock(id=1, currency_id=usd_currency)
-        backend.suspense_account_id = Mock(id=20)
-        account.backend_id = backend
-
-        # Mock environment using side_effect for __getitem__
-        journal = Mock(id=5)
-        move = Mock(name="TSADJ/2024/001")
-        move.action_post = Mock()
-
-        journal_model = MagicMock()
-        journal_model.search = Mock(return_value=journal)
-        move_model = MagicMock()
-        move_model.create = Mock(return_value=move)
-
-        env_mock = MagicMock()
-
-        def env_getitem(key):
-            if key == "account.journal":
-                return journal_model
-            if key == "account.move":
-                return move_model
-            return MagicMock()
-
-        env_mock.__getitem__ = Mock(side_effect=env_getitem)
-        account.env = env_mock
-
-        # Store references for assertions
-        account._test_usd_currency = usd_currency
-        account._test_eur_currency = eur_currency
-        account._test_move_model = move_model
-
-        return account
-
-    def test_creates_move_lines_without_currency_for_same_currency(self, mock_account):
-        """Test that move lines don't have currency_id when same as company currency."""
-        from models.tesote_account import TesoteAccount
-
-        mock_account._create_balance_adjustment = TesoteAccount._create_balance_adjustment.__get__(
-            mock_account, TesoteAccount
+        account.odoo_account_id = Mock(id=10)
+        account.backend_id = Mock(suspense_account_id=Mock(id=20))
+        account._get_odoo_account_currency = Mock(
+            return_value=Mock(id=2, _tesote_convert=Mock(return_value=converted))
         )
-        mock_account._get_adjustment_journal = TesoteAccount._get_adjustment_journal.__get__(
-            mock_account, TesoteAccount
-        )
+        account.env = MagicMock()
+        create = account.env["account.move"].with_company.return_value.create
 
-        mock_account._create_balance_adjustment(100.0)
+        TesoteAccount._create_balance_adjustment(account, amount)
 
-        # Get the create call arguments
-        create_call = mock_account._test_move_model.create.call_args[0][0]
-        lines = create_call["line_ids"]
-
-        # Bank line should NOT have currency_id (same currency as company)
-        bank_line = lines[0][2]
-        assert "currency_id" not in bank_line
-        assert "amount_currency" not in bank_line
-
-    def test_creates_move_lines_with_currency_for_different_currency(self, mock_account):
-        """Test that move lines have currency_id when different from company currency."""
-        from models.tesote_account import TesoteAccount
-
-        # Set bank account to use EUR (different from company USD)
-        mock_account.odoo_account_id.currency_id = mock_account._test_eur_currency
-
-        mock_account._create_balance_adjustment = TesoteAccount._create_balance_adjustment.__get__(
-            mock_account, TesoteAccount
-        )
-        mock_account._get_adjustment_journal = TesoteAccount._get_adjustment_journal.__get__(
-            mock_account, TesoteAccount
-        )
-
-        mock_account._create_balance_adjustment(100.0)
-
-        # Get the create call arguments
-        create_call = mock_account._test_move_model.create.call_args[0][0]
-        lines = create_call["line_ids"]
-
-        # Bank line should have currency_id and amount_currency
-        bank_line = lines[0][2]
-        assert bank_line["currency_id"] == 2  # EUR id
-        assert bank_line["amount_currency"] == 100.0
-
-        # Suspense line should NOT have currency_id (company currency)
-        suspense_line = lines[1][2]
-        assert "currency_id" not in suspense_line
+        lines = [line for _command, _id, line in create.call_args[0][0]["line_ids"]]
+        assert [(line["account_id"], line["currency_id"]) for line in lines] == [(10, 2), (20, 2)]
+        assert [line["balance"] for line in lines] == [converted, -converted]
+        assert [line["amount_currency"] for line in lines] == [amount, -amount]
+        create.return_value.action_post.assert_called_once()
 
 
 class TestBalanceSyncIntegration:

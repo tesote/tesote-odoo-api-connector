@@ -690,3 +690,53 @@ msgstr "Ajuste de saldo de Tesote"
 #, python-format
 msgid "Balance adjustment for Tesote account %(account)s"
 msgstr "Ajuste de saldo para cuenta Tesote %(account)s"
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__balance_received
+msgid "Balance Received"
+msgstr "Saldo recibido"
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_account__balance_received
+msgid "Whether Tesote sent a balance the last time the account was read. Without it the balance shown is not one, and no entry is posted from it."
+msgstr "Indica si Tesote envió un saldo la última vez que se leyó la cuenta. Sin él, el saldo mostrado no es válido y no se publica ningún asiento a partir de él."
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_webhook_event__next_retry_at
+msgid "Next Retry At"
+msgstr "Próximo reintento"
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_webhook_event__next_retry_at
+msgid "When a failed event is tried again. Empty when its attempts are used up"
+msgstr "Cuándo se vuelve a intentar un evento fallido. Vacío cuando se agotaron sus intentos"
+
+#. module: tesote_connector
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "Tesote sent no balance for it. Turn balances in the API on in Tesote"
+msgstr "Tesote no envió su saldo. Active los saldos en la API en Tesote"
+
+#. module: tesote_connector
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "Tesote keeps it in %(tesote)s and the Odoo account is in %(odoo)s"
+msgstr "En Tesote está en %(tesote)s y la cuenta de Odoo está en %(odoo)s"
+
+#. module: tesote_connector
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "an unknown currency"
+msgstr "una moneda desconocida"
+
+#. module: tesote_connector
+#: code:addons/tesote_connector/models/res_currency.py:0
+#, python-format
+msgid "Odoo has no exchange rate for %(currency)s on %(date)s or before"
+msgstr "Odoo no tiene una tasa de cambio para %(currency)s al %(date)s ni antes"
+
+#. module: tesote_connector
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+#, python-format
+msgid "Sync Incomplete"
+msgstr "Sincronización incompleta"

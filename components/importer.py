@@ -31,6 +31,25 @@ class TesoteImporter:
         self.env = env
         self.backend_id = backend_id
 
+    def _import_account(self, account_data: dict[str, Any]) -> None:
+        """Create the account, or update it when it exists, archived or not."""
+        TesoteAccount = self.env["tesote.account"]
+
+        existing = TesoteAccount.with_context(active_test=False).search(
+            [
+                ("tesote_id", "=", account_data["id"]),
+                ("backend_id", "=", self.backend_id),
+            ]
+        )
+
+        if existing:
+            existing.update_from_tesote(account_data)
+            _logger.info(f"Updated account {account_data['id']}")
+        else:
+            backend = self.env["tesote.backend"].browse(self.backend_id)
+            TesoteAccount.create_from_tesote(backend, account_data)
+            _logger.info(f"Created account {account_data['id']}")
+
 
 class TesoteAccountBatchImporter(TesoteImporter):
     """Import accounts in batch."""
@@ -69,26 +88,6 @@ class TesoteAccountBatchImporter(TesoteImporter):
         _logger.info(f"Imported {total_imported} accounts")
         return total_imported
 
-    def _import_account(self, account_data: dict[str, Any]) -> None:
-        """Import single account."""
-        TesoteAccount = self.env["tesote.account"]
-
-        # Check if account exists
-        existing = TesoteAccount.search(
-            [
-                ("tesote_id", "=", account_data["id"]),
-                ("backend_id", "=", self.backend_id),
-            ]
-        )
-
-        if existing:
-            existing.update_from_tesote(account_data)
-            _logger.info(f"Updated account {account_data['id']}")
-        else:
-            backend = self.env["tesote.backend"].browse(self.backend_id)
-            TesoteAccount.create_from_tesote(backend, account_data)
-            _logger.info(f"Created account {account_data['id']}")
-
 
 class TesoteAccountImporter(TesoteImporter):
     """Import single account."""
@@ -106,26 +105,6 @@ class TesoteAccountImporter(TesoteImporter):
 
         if account_data:
             self._import_account(account_data)
-
-    def _import_account(self, account_data: dict[str, Any]) -> None:
-        """Import account data."""
-        TesoteAccount = self.env["tesote.account"]
-
-        # Check if account exists
-        existing = TesoteAccount.search(
-            [
-                ("tesote_id", "=", account_data["id"]),
-                ("backend_id", "=", self.backend_id),
-            ]
-        )
-
-        if existing:
-            existing.update_from_tesote(account_data)
-            _logger.info(f"Updated account {account_data['id']}")
-        else:
-            backend = self.env["tesote.backend"].browse(self.backend_id)
-            TesoteAccount.create_from_tesote(backend, account_data)
-            _logger.info(f"Created account {account_data['id']}")
 
 
 class TesoteTransactionSyncImporter(TesoteImporter):

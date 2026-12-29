@@ -16,6 +16,38 @@ except ImportError:
 
 _logger = get_logger(__name__, category="sync")
 
+# Tesote sends a balance in the smallest unit of its currency: a hundredth, except in these.
+SMALLEST_UNITS = {
+    **dict.fromkeys(
+        ["BIF", "CLP", "DJF", "GNF", "HUF", "ISK", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF"]
+        + ["UGX", "VND", "VUV", "XAF", "XOF", "XPF"],
+        1,
+    ),
+    **dict.fromkeys(["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"], 1000),
+}
+
+
+def balance_from_tesote(record: dict[str, Any]) -> float | None:
+    """
+    Read the balance of an account from the API's answer.
+
+    Args:
+        record: Tesote account data
+
+    Returns:
+        The balance in the account's currency, or None when Tesote sent none. It leaves balances
+        out unless the workspace turns them on, so None never means 0.
+    """
+    nested = record.get("data") or {}
+    units = SMALLEST_UNITS.get(nested.get("currency") or record.get("currency"), 100)
+
+    for source in (nested, record):
+        for key in ("balance_cents", "available_balance_cents"):
+            if source.get(key) not in (None, ""):
+                return float(source[key]) / units
+
+    return None
+
 
 class TesoteMapper:
     """

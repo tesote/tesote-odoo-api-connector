@@ -45,22 +45,19 @@ class WebhookTester:
         self.secret_key = secret_key
         self.verbose = verbose
 
-    def generate_signature(self, payload: dict[str, Any], timestamp: str) -> str:
+    def generate_signature(self, body: str, timestamp: str) -> str:
         """Generate HMAC-SHA256 signature.
 
         Args:
-            payload: The webhook payload
+            body: The request body, exactly as it is sent
             timestamp: Unix timestamp as string
 
         Returns:
-            Formatted signature string
+            Hex signature
         """
-        payload_str = json.dumps(payload, separators=(",", ":"), sort_keys=True)
-        signed_payload = f"{timestamp}.{payload_str}"
-        signature = hmac.new(
-            self.secret_key.encode(), signed_payload.encode(), hashlib.sha256
+        return hmac.new(
+            self.secret_key.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256
         ).hexdigest()
-        return f"t={timestamp},v1={signature}"
 
     def generate_event_id(self) -> str:
         """Generate a unique webhook event ID."""
@@ -196,18 +193,21 @@ class WebhookTester:
             HTTP response
         """
         timestamp = str(int(time.time()))
+        body = json.dumps(payload)
 
         # Generate signature (valid or invalid)
         if invalid_signature:
-            signature = f"t={timestamp},v1=invalid_signature_12345"
+            signature = "invalid_signature_12345"
         else:
-            signature = self.generate_signature(payload, timestamp)
+            signature = self.generate_signature(body, timestamp)
 
         # Prepare headers
         headers = {"Content-Type": "application/json", "User-Agent": "Tesote-Webhook-Tester/1.0"}
 
         if not missing_headers:
             headers["X-Tesote-Webhook-Signature"] = signature
+            headers["X-Tesote-Webhook-Timestamp"] = timestamp
+            headers["X-Tesote-Webhook-Event"] = payload.get("event", "unknown")
             headers["X-Tesote-Webhook-Id"] = payload.get("id", "test_webhook")
 
         # Prepare request
@@ -225,7 +225,7 @@ class WebhookTester:
         # Send request
         try:
             response = requests.post(
-                self.webhook_url, json=payload, headers=headers, timeout=timeout or 10
+                self.webhook_url, data=body, headers=headers, timeout=timeout or 10
             )
 
             if self.verbose:

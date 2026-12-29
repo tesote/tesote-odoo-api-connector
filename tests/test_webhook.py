@@ -5,8 +5,10 @@ Tests for webhook functionality.
 import hashlib
 import hmac
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
+
+from werkzeug.exceptions import HTTPException
 
 
 class TestWebhookConfig(unittest.TestCase):
@@ -127,9 +129,7 @@ class TestWebhookEvent(unittest.TestCase):
         result = event.check_idempotency("event_123")
 
         self.assertFalse(result)
-        event.search.assert_called_once_with(
-            [("event_id", "=", "event_123"), ("status", "in", ["completed", "processing"])], limit=1
-        )
+        event.search.assert_called_once_with([("event_id", "=", "event_123")], limit=1)
 
     def test_check_idempotency_with_duplicate(self):
         """Test idempotency check with duplicate event."""
@@ -190,79 +190,22 @@ class TestWebhookEvent(unittest.TestCase):
         self.assertEqual(event.status, "completed")
         self.assertEqual(event.processing_duration, 1000.0)  # 1 second = 1000ms
 
-    def test_process_sync_updates_available(self):
-        """Test processing sync.updates_available webhook."""
+    def test_next_retry_follows_the_failures_until_the_limit(self):
+        """Test when a failed event is tried again."""
         from models.tesote_webhook_event import TesoteWebhookEvent
 
+        now = datetime(2024, 1, 1, 10, 0, 0)
         event = TesoteWebhookEvent()
-        event.env = self.env
-        event.backend_id = self.backend
-        event.event_id = "test_event"
+        event.webhook_config_id = MagicMock(retry_max_attempts=4)
 
-        # Mock account search
-        mock_account = MagicMock()
-        mock_account.id = 10
-        mock_account.name = "Test Account"
-        mock_account.sync_transactions = MagicMock()
-        # Make sure hasattr returns False for with_delay so it uses direct sync
-        mock_account.with_delay = None
-        del mock_account.with_delay
+        waits = []
+        with patch("models.tesote_webhook_event.fields.Datetime.now", return_value=now):
+            for event.retry_count in range(1, 6):
+                retry_at = event._get_next_retry_at()
+                waits.append(retry_at and retry_at - now)
 
-        self.env.__getitem__.return_value.sudo.return_value.search.return_value = mock_account
-
-        # Test payload
-        payload_data = {
-            "data": {
-                "id": "acc_123",
-                "new_transactions": 5,
-                "modified_transactions": 2,
-                "removed_transactions": 1,
-            }
-        }
-
-        event._process_sync_updates_available(payload_data)
-
-        # Should have searched for the account
-        self.env.__getitem__.assert_called_with("tesote.account")
-
-        # Should have triggered sync
-        mock_account.sync_transactions.assert_called_once()
-
-    def test_process_account_created(self):
-        """Test processing accounts.created webhook."""
-        from models.tesote_webhook_event import TesoteWebhookEvent
-
-        event = TesoteWebhookEvent()
-        event.env = self.env
-        event.backend_id = self.backend
-
-        # Mock account model
-        mock_account_model = MagicMock()
-        mock_account_model.search.return_value = []  # No existing account (empty list)
-        mock_account_model.create = MagicMock()
-        self.env.__getitem__.return_value.sudo.return_value = mock_account_model
-
-        # Test payload
-        payload_data = {
-            "data": {
-                "id": "acc_new",
-                "name": "New Account",
-                "type": "savings",
-                "balance": 1000.0,
-                "currency": "EUR",
-                "institution_name": "Test Bank",
-                "active": True,
-            }
-        }
-
-        event._process_account_created(payload_data)
-
-        # Should have created new account
-        mock_account_model.create.assert_called_once()
-        call_args = mock_account_model.create.call_args[0][0]
-        self.assertEqual(call_args["external_id"], "acc_new")
-        self.assertEqual(call_args["name"], "New Account")
-        self.assertEqual(call_args["account_type"], "savings")
+        hours = [timedelta(hours=1), timedelta(hours=6), timedelta(hours=6)]
+        self.assertEqual(waits, [timedelta(minutes=5), *hours, False])
 
 
 class TestWebhookController(unittest.TestCase):
@@ -300,9 +243,9 @@ class TestWebhookController(unittest.TestCase):
         # Mock request headers
         mock_request.httprequest.headers = {
             "X-Tesote-Webhook-Id": "webhook_123",
-            "X-Tesote-Event-Type": "sync.updates_available",
-            "X-Tesote-Signature": "valid_signature",
-            "X-Tesote-Timestamp": "1234567890",
+            "X-Tesote-Webhook-Event": "sync.updates_available",
+            "X-Tesote-Webhook-Signature": "valid_signature",
+            "X-Tesote-Webhook-Timestamp": "1234567890",
         }
         mock_request.httprequest.data = b'{"data": {"id": "acc_123"}}'
         mock_request.httprequest.remote_addr = "192.168.1.1"
@@ -336,6 +279,12 @@ class TestWebhookController(unittest.TestCase):
         # Should have created webhook event
         mock_event_model.create.assert_called_once()
 
+        created = mock_event_model.create.call_args[0][0]
+        self.assertEqual(created["timestamp"], datetime(2009, 2, 13, 23, 31, 30))
+
+        # Should be processed after the answer
+        mock_event_model.schedule_processing.assert_called_once()
+
         # Should have updated webhook stats
         self.webhook_config.update_webhook_stats.assert_called_once()
 
@@ -354,9 +303,9 @@ class TestWebhookController(unittest.TestCase):
         # Mock request headers
         mock_request.httprequest.headers = {
             "X-Tesote-Webhook-Id": "webhook_123",
-            "X-Tesote-Event-Type": "sync.updates_available",
-            "X-Tesote-Signature": "invalid_signature",
-            "X-Tesote-Timestamp": "1234567890",
+            "X-Tesote-Webhook-Event": "sync.updates_available",
+            "X-Tesote-Webhook-Signature": "invalid_signature",
+            "X-Tesote-Webhook-Timestamp": "1234567890",
         }
         mock_request.httprequest.data = b'{"data": {"id": "acc_123"}}'
 
@@ -374,11 +323,13 @@ class TestWebhookController(unittest.TestCase):
 
         mock_request.env.__getitem__.side_effect = env_getitem
 
-        controller = TesoteWebhookController()
-        result = controller.webhook_endpoint()
+        with (
+            patch("controllers.webhook_controller.Response") as response,
+            self.assertRaises(HTTPException),
+        ):
+            TesoteWebhookController().webhook_endpoint()
 
-        self.assertEqual(result["status"], "error")
-        self.assertEqual(result["message"], "Invalid signature")
+        response.assert_called_once_with("Invalid signature", status=401)
 
     @patch("controllers.webhook_controller.request")
     def test_webhook_endpoint_idempotency(self, mock_request):
@@ -395,9 +346,9 @@ class TestWebhookController(unittest.TestCase):
         # Mock request headers
         mock_request.httprequest.headers = {
             "X-Tesote-Webhook-Id": "webhook_duplicate",
-            "X-Tesote-Event-Type": "sync.updates_available",
-            "X-Tesote-Signature": "valid_signature",
-            "X-Tesote-Timestamp": "1234567890",
+            "X-Tesote-Webhook-Event": "sync.updates_available",
+            "X-Tesote-Webhook-Signature": "valid_signature",
+            "X-Tesote-Webhook-Timestamp": "1234567890",
         }
         mock_request.httprequest.data = b'{"data": {"id": "acc_123"}}'
 
@@ -422,7 +373,7 @@ class TestWebhookController(unittest.TestCase):
         result = controller.webhook_endpoint()
 
         self.assertEqual(result["status"], "success")
-        self.assertEqual(result["message"], "Already processed")
+        self.assertEqual(result["message"], "Already received")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from odoo import http
 from odoo.http import request
+from werkzeug.exceptions import HTTPException, abort
+from werkzeug.wrappers import Response
 
 # Handle both package and direct imports for testing
 try:
@@ -11,6 +13,16 @@ except ImportError:
     from utils.colored_logger import get_logger
 
 _logger = get_logger(__name__, category="webhook")
+
+
+def _refuse(status, message):
+    """
+    Answer with an HTTP error.
+
+    What a JSON route returns or raises is always answered with a 200, and Tesote counts that as
+    delivered: only an HTTP error is sent again and shown to the people who can fix it.
+    """
+    abort(Response(message, status=status))
 
 
 class TesoteWebhookController(http.Controller):
@@ -31,7 +43,7 @@ class TesoteWebhookController(http.Controller):
             backend = request.env["tesote.backend"].sudo().search([], limit=1)
             if not backend:
                 _logger.error("No Tesote backend configured")
-                return {"status": "error", "message": "No backend configured"}
+                _refuse(503, "No backend configured")
 
             # Get webhook configuration for the singleton backend
             webhook_config = (
@@ -42,18 +54,18 @@ class TesoteWebhookController(http.Controller):
 
             if not webhook_config:
                 _logger.warning("Webhook received but webhook configuration is not enabled")
-                return {"status": "error", "message": "Webhook not configured"}
+                _refuse(503, "Webhook not configured")
 
             # Extract webhook headers
             headers = request.httprequest.headers
             event_id = headers.get("X-Tesote-Webhook-Id")
-            event_type = headers.get("X-Tesote-Event-Type")
-            signature = headers.get("X-Tesote-Signature")
-            timestamp = headers.get("X-Tesote-Timestamp")
+            event_type = headers.get("X-Tesote-Webhook-Event")
+            signature = headers.get("X-Tesote-Webhook-Signature")
+            timestamp = headers.get("X-Tesote-Webhook-Timestamp")
 
             if not all([event_id, event_type, signature, timestamp]):
                 _logger.error("Missing required webhook headers")
-                return {"status": "error", "message": "Missing required headers"}
+                _refuse(400, "Missing required headers")
 
             # Get request body
             raw_body = request.httprequest.data
@@ -61,13 +73,14 @@ class TesoteWebhookController(http.Controller):
             # Verify signature (Task 4.1)
             if not webhook_config.verify_signature(raw_body, timestamp, signature):
                 _logger.error(f"Invalid webhook signature for backend {backend.id}")
-                return {"status": "error", "message": "Invalid signature"}
+                request.env.cr.commit()  # keeps the count of failed signatures: an error rolls back
+                _refuse(401, "Invalid signature")
 
-            # Check idempotency (Task 4.2)
+            # Check idempotency (Task 4.2). An event that failed has its own retries
             WebhookEvent = request.env["tesote.webhook.event"].sudo()
             if WebhookEvent.check_idempotency(event_id):
-                _logger.info(f"Duplicate webhook {event_id} - already processed")
-                return {"status": "success", "message": "Already processed"}
+                _logger.info(f"Duplicate webhook {event_id} - already received")
+                return {"status": "success", "message": "Already received"}
 
             # Parse payload
             try:
@@ -78,7 +91,7 @@ class TesoteWebhookController(http.Controller):
                 json.loads(payload_str)
             except (json.JSONDecodeError, UnicodeDecodeError) as e:
                 _logger.error(f"Failed to parse webhook payload: {e}")
-                return {"status": "error", "message": "Invalid payload"}
+                _refuse(400, "Invalid payload")
 
             # Check if event type is subscribed
             active_events = webhook_config.get_active_events()
@@ -94,8 +107,12 @@ class TesoteWebhookController(http.Controller):
                     "payload": payload_str,
                     "headers": json.dumps(dict(headers)),
                     "signature": signature,
-                    "timestamp": timestamp,
+                    # A Unix timestamp
+                    "timestamp": datetime.fromtimestamp(int(timestamp), timezone.utc).replace(
+                        tzinfo=None
+                    ),
                     "backend_id": backend.id,
+                    "webhook_config_id": webhook_config.id,
                     "status": "pending",
                     "ip_address": request.httprequest.remote_addr,
                 }
@@ -107,8 +124,8 @@ class TesoteWebhookController(http.Controller):
             # Update webhook stats
             webhook_config.update_webhook_stats()
 
-            # Queue background job for async processing
-            self._queue_webhook_processing(webhook_event)
+            # The scheduled action processes it, after this request committed it
+            WebhookEvent.schedule_processing()
 
             # Calculate response time
             response_time = (datetime.now() - start_time).total_seconds()
@@ -117,38 +134,12 @@ class TesoteWebhookController(http.Controller):
             # Return success immediately (< 5 seconds requirement)
             return {"status": "success", "event_id": event_id}
 
+        except HTTPException:
+            raise
         except Exception as e:
-            _logger.error(f"Unexpected error processing webhook: {e}", exc_info=True)
-            return {"status": "error", "message": "Internal server error"}
-
-    def _queue_webhook_processing(self, webhook_event):
-        """
-        Queue webhook for background processing.
-
-        This method triggers async processing to handle the webhook
-        without blocking the HTTP response.
-        """
-        try:
-            # Use the WebhookProcessor for handling the event
-            from ..components.webhook_processor import WebhookProcessor
-
-            # Check if queue_job module is installed
-            if hasattr(webhook_event, "with_delay"):
-                # Use queue_job for async processing if available
-                webhook_event.with_delay(
-                    priority=5,
-                    max_retries=3,
-                    description=f"Process webhook {webhook_event.event_id} ({webhook_event.event_type})",
-                ).process_webhook()
-            else:
-                # Fall back to immediate processing (still within 5 second window)
-                # In production, you should use queue_job or similar
-                processor = WebhookProcessor(webhook_event.env)
-                processor.process_event(webhook_event.id)
-
-        except Exception as e:
-            _logger.error(f"Failed to queue webhook processing: {e}")
-            webhook_event.log_processing_error(str(e))
+            _logger.error(f"Unexpected error receiving webhook: {e}", exc_info=True)
+            request.env.cr.rollback()  # nothing was stored
+            _refuse(500, "Internal server error")
 
     @http.route("/tesote/webhook/test", type="http", auth="user", methods=["GET"])
     def test_webhook(self, **kwargs):

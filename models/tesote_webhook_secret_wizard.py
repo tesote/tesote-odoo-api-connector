@@ -14,7 +14,8 @@ class TesoteWebhookSecretWizard(models.TransientModel):
     secret_key = fields.Char(
         string="Secret Key",
         readonly=True,
-        help="Copy this secret key to your tesote.com webhook configuration",
+        groups="account.group_account_manager",
+        help="It must be the one that Tesote shows for the webhook",
     )
 
     webhook_url = fields.Char(
@@ -30,14 +31,14 @@ class TesoteWebhookSecretWizard(models.TransientModel):
         <p><strong>How to configure webhooks in equipo.tesote.com:</strong></p>
         <ol>
             <li>Copy the <strong>Webhook URL</strong> above</li>
-            <li>Copy the <strong>Secret Key</strong> above</li>
             <li>Go to <a href="https://equipo.tesote.com" target="_blank">equipo.tesote.com</a></li>
             <li>Navigate to Settings → Integrations → Webhooks</li>
             <li>Create a new webhook or edit existing one</li>
             <li>Paste the <strong>Webhook URL</strong> in the endpoint field</li>
-            <li>Paste the <strong>Secret Key</strong> in the secret field</li>
             <li>Select the events you want to subscribe to</li>
             <li>Save your webhook configuration</li>
+            <li>Open it, copy the secret key that Tesote shows and paste it in the
+            <strong>Secret Key</strong> of the webhook settings in Odoo</li>
         </ol>
         <p><em>Keep this secret key secure and do not share it publicly.</em></p>
         """
