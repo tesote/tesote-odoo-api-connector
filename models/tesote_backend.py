@@ -215,7 +215,10 @@ class TesoteBackend(models.Model):
                 .account_ids.filtered(lambda a: a.company_id == a.backend_id.company_id)
             )
         result = super(TesoteBackend, self).write(vals)
-        followers._compute_company_id()
+        for account in followers:
+            company = account._get_own_company()
+            if account.company_id != company:
+                account.company_id = company
 
         # Update cron job when auto sync settings change
         if "auto_sync_enabled" in vals or "sync_interval_hours" in vals:

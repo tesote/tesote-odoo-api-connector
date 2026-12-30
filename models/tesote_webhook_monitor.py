@@ -329,7 +329,15 @@ class TesoteWebhookMonitor(models.Model):
         # sudo: the figures are of the webhook, whatever companies its accounts have
         Event = self.env["tesote.webhook.event"].sudo()
         processed = [("status", "in", ["completed", "failed"])]
-        recent_events = Event.search([("write_date", ">=", cutoff_time), *processed])
+        # Not by write_date, which an update of the module changes in every event
+        recent_events = Event.search(
+            [
+                "|",
+                ("processing_started_at", ">=", cutoff_time),
+                ("processed_at", ">=", cutoff_time),
+                *processed,
+            ]
+        )
         hours = {
             (event.backend_id, event.received_at.replace(minute=0, second=0, microsecond=0))
             for event in recent_events

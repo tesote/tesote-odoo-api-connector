@@ -2,7 +2,7 @@
 # License LGPL-3.0 or later (http://www.gnu.org/licenses/lgpl.html)
 # ruff: noqa: F821 - `env` is the one of `odoo shell`
 
-"""Runs after the upgrade (bin/test-odoo-upgrade): who sees what fill.py created."""
+"""Runs after the upgrade (bin/test-odoo-upgrade): who sees what fill.py created, and the figures."""
 
 SECOND = {"second", "second-closed"}
 # Also what cannot be told: an account that is not linked, or linked to one of two other companies
@@ -50,6 +50,10 @@ for login, (accounts, nameless, settings) in expected.items():
 for model in ("tesote.account", "tesote.transaction", "tesote.sync.log", "tesote.webhook.event"):
     without = env[model].with_context(active_test=False).search_count([("company_id", "=", False)])
     check(f"{model} without a company", without, 0)
+
+# The upgrade changed every event. That alone makes no hour be counted again
+env["tesote.webhook.monitor"].update_recent_metrics()
+check("figures", sum(env["tesote.webhook.monitor"].search([]).mapped("total_received")), 0)
 
 if not wrong:
     print("CHECKED")

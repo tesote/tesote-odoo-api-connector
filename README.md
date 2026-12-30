@@ -6,18 +6,24 @@ Odoo 18.0 connector for **tesote.com API v2.0.0** - Real-time financial data syn
 
 **18.0.1.2.0 - please update, above all if your Odoo has several companies**
 
-Update the module (Apps → Tesote Connector → Upgrade). With one company nothing changes on your screens, and there is nothing to do.
+**Before the update, if your Odoo has several companies**, look at the company of the settings: *API Settings* → *Technical* → *Company*, in developer mode. From this version on only the people of that company see the settings. If the company is archived, nobody does: choose an active one there first, and a *Suspense Account* that belongs to it. If you have updated already, unarchive the company, change the settings and archive it again.
+
+Then update the module (Apps → Tesote Connector → Upgrade). With one company nothing changes on your screens, and there is nothing to do.
 
 - **Each company sees only its own.** A Tesote account now has a company. The account, its transactions, its sync logs and its webhook events are for the people of that company, and the API and webhook settings for those of the company they belong to. People with several companies see the ones they choose in the company selector.
 - **An entry is posted in the company of its account.** The imports, the scheduled actions and the webhooks still serve every company, whoever starts them. A run writes one sync log for each company, about its own accounts.
-- **The hourly webhook figures count an event once** (the model `tesote.webhook.monitor`, which no screen shows), and an event that succeeds later is no longer counted as failed. The figures of earlier hours are not corrected. Those on *Webhook Settings* were right.
+- **The hourly webhook figures count an event once** (the model `tesote.webhook.monitor`, which no screen shows), and an event that succeeds later is no longer counted as failed. The update does not correct the figures of earlier hours. Those on *Webhook Settings* were right.
+- **A balance counts once when an account changes its company.** While the entries of its earlier company are not reversed, no new one is posted, and the sync log says so.
+- **The connection of an account to Tesote is set by the sync only**, and an account is kept once, whatever the case of the letters in its Tesote ID.
+- **What a sync has to tell you stays in the sync log**, also when Odoo stops in the middle of it.
 
 After the update, if your Odoo has several companies:
 
-1. **Give each account its company.** The update takes it from the linked Odoo account. An account that is not linked, or whose Odoo account does not tell, is in the company of *API Settings*, and until you change it only that company sees it. An accounting manager selects all the companies in the company selector, opens *Account Mapping*, removes the filter *Not Mapped* and corrects the column *Company*. Do the same for the accounts that Tesote adds later.
-2. **Check the company of the settings**: *API Settings* → *Technical* → *Company*, in developer mode. Only its accounting managers open the settings from now on.
-3. **Share the suspense account** with every company that needs balance entries: add the company to that Odoo account. Without it no entry is posted there, and the company's sync log says so.
-4. The sync logs of whole runs from before the update cover all companies, and stay in the company of the settings.
+1. **Check the company of the settings**: *API Settings* → *Technical* → *Company*, in developer mode. Only its accounting managers open the settings from now on. The *Suspense Account* must belong to the new company too, or Odoo refuses the change. When you change it, **the accounts that are still in the earlier company go along**, with their transactions, sync logs and webhook events. Only an account linked to an Odoo account that the new company cannot use stays. So do this before step 2.
+2. **Give each account its company.** The update takes it from the linked Odoo account. An account that is not linked, or whose Odoo account does not tell, is in the company of *API Settings*, and until you change it only that company sees it. An accounting manager selects all the companies in the company selector, opens *Account Mapping*, removes the filter *Not Mapped* and corrects the column *Company*. Do the same for the accounts that Tesote adds later.
+3. **Reverse the balance entries of every account that changed its company** in step 1 or 2. They stay in the earlier company, and with new ones the balance would count twice, so none is posted until you do this. In the earlier company, open the journal *Tesote Adjustments* (`TSADJ`), search the reference `TESOTE-BAL-` with the account's Tesote ID, reverse all its entries and post the reversals. Then press *Import Accounts*. The sync log of the new company names the accounts that wait for this.
+4. **Share the suspense account** with every company that needs balance entries: add the company to that Odoo account. Without it no entry is posted there, and the company's sync log says so.
+5. The sync logs of whole runs from before the update cover all companies, and stay in the company of the settings.
 
 **18.0.1.1.0 - please update**
 

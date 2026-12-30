@@ -2,8 +2,6 @@ import unittest
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
-# Import mocking setup (sets up all Odoo mocks)
-import tests.conftest  # noqa: F401
 from components.webhook_processor import WebhookProcessor
 
 
@@ -20,7 +18,7 @@ class TestWebhookProcessor(unittest.TestCase):
         self.backend = self.event.backend_id
         self.event_model = self.env["tesote.webhook.event"].sudo.return_value
         self.event_model.browse.return_value = self.event
-        self.accounts = self.backend.env["tesote.account"].with_context.return_value.search
+        self.accounts = self.backend.env["tesote.account"]._find_by_tesote_id
 
         for name in ("TesoteAccountImporter", "TransactionSync", "TesoteAdapter"):
             patcher = patch(f"components.webhook_processor.{name}")
@@ -71,8 +69,7 @@ class TestWebhookProcessor(unittest.TestCase):
             with self.subTest(event_type=event_type):
                 self.assertTrue(self.process(event_type, data))
 
-                self.accounts.assert_called_once()
-                self.assertIn(("tesote_id", "=", "acc_1"), self.accounts.call_args[0][0])
+                self.accounts.assert_called_once_with(self.backend, "acc_1")
                 self.sync.assert_called_once_with(self.accounts.return_value)
                 self.importer.assert_not_called()
                 self.event.log_processing_complete.assert_called_once()

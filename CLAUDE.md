@@ -192,7 +192,7 @@ This allows running tests in any Python environment without Odoo installation.
 5. **Singleton Backend** - Only one backend configuration allowed
 6. **Date Handling** - Convert ISO dates with timezone to Odoo format
 7. **Webhook Security** - Always verify HMAC-SHA256 signatures and check idempotency. A public method that uses `sudo()` or starts a sync calls `check_access("write")` first
-8. **Companies** - A record belongs to the company of its Tesote account, or of the settings when it has none; `security/tesote_security.xml` has a rule for every model, and a new model needs one. Imports, syncs and webhooks run as superuser, for all companies, and post in `account.company_id`. A sync log names accounts, so each company gets its own
+8. **Companies** - A record belongs to the company of its Tesote account, or of the settings when it has none; `security/tesote_security.xml` has a rule for every model, and a new model needs one. Imports, syncs and webhooks run as superuser, for all companies, and post in `account.company_id`. A sync log names accounts, so each company gets its own. What ties a record to Tesote (the `_connection_fields` of `tesote.binding`) is set by the sync only
 9. **Money** - An amount has a currency. Read it with `amount_from_tesote` or `balance_from_tesote` (`components/mapper.py`), store it in a `Monetary` field, and convert only with `res.currency._tesote_convert`, which refuses when Odoo has no rate
 10. **File Size Limit** - Keep files under 500 LOC when possible. If a file exceeds 500 lines, split into smaller modules using OOP principles. Only exceed this limit when splitting would create unnecessary complexity.
 

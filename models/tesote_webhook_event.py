@@ -108,19 +108,23 @@ class TesoteWebhookEvent(models.Model):
 
     @api.depends("payload", "backend_id")
     def _compute_account_id(self):
-        accounts = {
-            (account.backend_id, account.tesote_id): account
-            for account in self.env["tesote.account"]
+        accounts = {}
+        for account in (
+            self.env["tesote.account"]
             .with_context(active_test=False)
             .search([("backend_id", "in", self.backend_id.ids)])
-        }
+        ):
+            accounts[account.backend_id, account.tesote_id] = account
+            accounts.setdefault((account.backend_id, account.tesote_id.lower()), account)
         for event in self:
             payload = event.get_payload_data()
             data = payload.get("data") if isinstance(payload, dict) else None
             data = data if isinstance(data, dict) else {}
             # Of a movement "id" is its own, and no account has it
             tesote_id = str(data.get("account_id") or data.get("id"))
-            event.account_id = accounts.get((event.backend_id, tesote_id))
+            event.account_id = accounts.get((event.backend_id, tesote_id)) or accounts.get(
+                (event.backend_id, tesote_id.lower())
+            )
 
     @api.depends("account_id.company_id", "backend_id")
     def _compute_company_id(self):

@@ -9,7 +9,7 @@ from lxml import etree
 from odoo import Command
 from odoo.addons.tesote_connector.models import tesote_backend
 from odoo.api import call_kw
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.service.model import get_public_method
 from odoo.tests import TransactionCase, new_test_user, tagged
 
@@ -214,6 +214,60 @@ class TestAccess(TesoteCase, TransactionCase):
         self.on_its_own_cursor(
             self.backend.account_ids, "import_transactions", user=self.manager.id
         )
+
+    def test_the_connection_of_a_record_is_set_by_the_sync_only(self):
+        """The sync also creates the accounts. A person changes the rest."""
+        account = self.backend.account_ids.with_user(self.manager)
+        other = account.sudo().copy({"tesote_id": "acc-2"})
+        values = {"name": "Account", "tesote_id": "acc-3", "backend_id": self.backend.id}
+        defaults = {f"default_{name}": value for name, value in values.items()}
+        Account = account.browse()
+        for name, action in (
+            ("create", lambda: Account.create(values)),
+            ("create from defaults", lambda: Account.with_context(**defaults).create({})),
+            (
+                "create from the settings",
+                lambda: self.backend.with_user(self.manager).write(
+                    {"account_ids": [Command.create(values)]}
+                ),
+            ),
+            ("copy", lambda: account.copy({"tesote_id": "acc-3"})),
+            ("id", lambda: account.write({"tesote_id": "acc-3"})),
+            ("settings", lambda: account.write({"backend_id": False})),
+            ("movement id", lambda: account.transaction_ids.write({"tesote_id": "x"})),
+            ("movement account", lambda: account.transaction_ids.write({"account_id": other.id})),
+        ):
+            self.assert_denied(name, action)
+        self.assertFalse(Account.has_access("create"), "Odoo does not offer it either")
+
+        account.write({"name": "Our account", "sync_cursor": False})
+        account.transaction_ids.write({"categories": "Rent"})
+        self.on_its_own_cursor(account, "import_transactions", user=self.manager.id)
+        self.on_its_own_cursor(account, "sync_from_tesote", user=self.manager.id)
+        self.assertRecordValues(account, [{"tesote_id": "acc-1", "name": "Bank account acc-1"}])
+
+    def test_an_account_is_kept_once_whatever_the_case_of_its_id(self):
+        account = self.backend.account_ids
+        self.tesote.accounts.clear()
+        self.tesote.add_account("ACC-1", balance_cents="700")
+
+        self.import_accounts(self.backend)
+        event = self.env["tesote.webhook.event"].create(
+            {
+                "event_id": "evt-1",
+                "event_type": "accounts.updated",
+                "payload": '{"data": {"id": "Acc-1"}}',
+                "backend_id": self.backend.id,
+            }
+        )
+
+        self.assertEqual(self.backend.account_ids, account)
+        self.assertEqual(account.balance, 7.0)
+        self.assertEqual(event.account_id, account)
+        account.active = False
+        with self.assertRaisesRegex(ValidationError, "must be unique"):
+            account.sudo().copy({"tesote_id": "ACC-1"})
+        self.assertTrue(account.sudo().copy({"tesote_id": "acc_1"}), "not a pattern")
 
     def test_an_accounting_manager_types_the_secret_tesote_shows(self):
         view = (

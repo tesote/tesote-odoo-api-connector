@@ -3,15 +3,12 @@
 
 """An Odoo with several companies: what each one sees, and in which one an entry is posted."""
 
-import json
-
 from lxml import etree
 from odoo import Command, fields
-from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import new_test_user, tagged
 
-from .common import TesoteCase
+from .common import CompaniesCase
 
 MODELS = (
     "tesote.backend",
@@ -25,94 +22,7 @@ MODELS = (
 
 
 @tagged("post_install", "-at_install")
-class TestCompanies(TesoteCase, AccountTestInvoicingCommon):
-    """`company` has the connection to Tesote, with one account of its own and one of `other`."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.company = cls.company_data["company"]
-        cls.other = cls.setup_other_company(name="Other company")["company"]
-        groups = "base.group_user,account.group_account_manager"
-        cls.manager = new_test_user(cls.env, "tesote_manager", groups, company_id=cls.company.id)
-        cls.other_manager = new_test_user(
-            cls.env, "tesote_other_manager", groups, company_id=cls.other.id
-        )
-
-    def setUp(self):
-        super().setUp()
-        self.backend = self.create_backend(company_id=self.company.id)
-        self.config = self.env["tesote.webhook.config"].create({"backend_id": self.backend.id})
-        for number in (1, 2):
-            self.tesote.add_account(f"acc-{number}", balance_cents="10000")
-            self.tesote.add_movements(f"acc-{number}", 2)
-        self.import_accounts(self.backend)
-        self.account, self.other_account = self.backend.account_ids.sorted("tesote_id")
-
-    def receive(self, tesote_id):
-        """The event as the endpoint stores it, processed by the scheduled action."""
-        event = self.env["tesote.webhook.event"].create(
-            {
-                "event_id": f"evt-{tesote_id}",
-                "event_type": "accounts.updated",
-                "payload": json.dumps({"data": {"id": tesote_id, "account_name": "Bank account"}}),
-                "backend_id": self.backend.id,
-                "webhook_config_id": self.config.id,
-            }
-        )
-        self.on_its_own_cursor(event.browse(), "_cron_process_events")
-        self.assertEqual(event.status, "completed", event.error_message)
-        return event
-
-    def seen_by(self, user, model, companies=None):
-        context = {"allowed_company_ids": companies.ids} if companies else {}
-        return self.env[model].with_user(user).with_context(**context).search([])
-
-    def create_bank(self, company, code="101901"):
-        return (
-            self.env["account.account"]
-            .with_company(company)
-            .create(
-                {
-                    "name": f"Bank {company.name}",
-                    "code": code,
-                    "account_type": "asset_cash",
-                    "company_ids": [Command.set(company.ids)],
-                }
-            )
-        )
-
-    def create_suspense(self):
-        self.backend.suspense_account_id = self.env["account.account"].create(
-            {
-                "name": "Suspense",
-                "code": "190001",
-                "account_type": "asset_current",
-                "company_ids": [Command.set(self.company.ids)],
-            }
-        )
-
-    def share_suspense(self):
-        self.backend.suspense_account_id.with_context(
-            allowed_company_ids=(self.company + self.other).ids
-        ).write(
-            {
-                "company_ids": [Command.link(self.other.id)],
-                "code_mapping_ids": [
-                    Command.create({"company_id": self.other.id, "code": "190001"})
-                ],
-            }
-        )
-
-    def map_accounts(self):
-        """Each one to the bank account of its company."""
-        self.other_account.company_id = self.other
-        self.account.odoo_account_id = self.create_bank(self.company)
-        self.other_account.odoo_account_id = self.create_bank(self.other)
-
-    def entry(self, account):
-        return self.env["account.move"].search([("ref", "=", f"TESOTE-BAL-{account.tesote_id}")])
-
+class TestCompanies(CompaniesCase):
     # What each company sees
 
     def test_a_company_sees_nothing_of_another(self):

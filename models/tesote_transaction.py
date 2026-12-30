@@ -31,6 +31,8 @@ class TesoteTransaction(models.Model):
     _order = "transaction_date desc, id desc"
     _rec_name = "name"
 
+    _connection_fields = {"backend_id", "tesote_id", "account_id"}
+
     name = fields.Char(string="Description", required=True, help="Transaction description")
 
     tesote_id = fields.Char(

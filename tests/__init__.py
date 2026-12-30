@@ -13,6 +13,7 @@ if isinstance(sys.modules.get("odoo"), ModuleType):
     from .real_odoo import (
         test_access,
         test_balance_entry,
+        test_changing_company,
         test_companies,
         test_transaction_sync,
         test_translations,

@@ -106,6 +106,8 @@ env["tesote.webhook.event"].create(
             "event_type": "accounts.updated",
             "payload": payload,
             "status": "completed",
+            "received_at": "2026-01-15 12:30:00",
+            "processed_at": "2026-01-15 12:30:00",
             "backend_id": backend.id,
             "webhook_config_id": config.id,
         }

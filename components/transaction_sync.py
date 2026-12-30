@@ -57,7 +57,7 @@ class TransactionSync:
     that fails does not stop the others. After `run`, the lists say what a person has to know.
     """
 
-    def __init__(self, backend, adapter, log=None, deadline=None):
+    def __init__(self, backend, adapter, log=None, deadline=None, keep_notices=None):
         """
         Initialize the run.
 
@@ -66,12 +66,14 @@ class TransactionSync:
             adapter: TesoteAdapter instance
             log: tesote.sync.log record that shows the progress, if any
             deadline: Deadline after which no page is started, if any
+            keep_notices: Called with this run to write its notices, if not in the log
         """
         self.backend = backend
         self.env = backend.env  # for the language of the messages
         self.adapter = adapter
         self.log = log
         self.deadline = deadline
+        self.keep_notices = keep_notices
         self.added = self.modified = self.removed = self.api_calls = 0
         self.failures = []
         self.notices = []
@@ -86,10 +88,7 @@ class TransactionSync:
         """Sync the accounts. Returns itself."""
         cr = self.env.cr
         for account in accounts:
-            if self.log:
-                self.log.update_progress(
-                    details=f"Syncing account {account.name}", api_calls=self.api_calls
-                )
+            self._show_progress(f"Syncing account {account.name}")
             cr.commit()
             try:
                 self._sync_account(account)
@@ -99,6 +98,25 @@ class TransactionSync:
                 self.failures.append(f"{account.name}: {e}")
         cr.commit()
         return self
+
+    def _show_progress(self, *details):
+        if self.log:
+            self.log.update_progress(
+                details="\n".join([*self.notices, *details]), api_calls=self.api_calls
+            )
+
+    def _add_notice(self, notice):
+        """
+        Say what no next run finds again.
+
+        Called before the commit that saves the position, which so saves the notice too: the process
+        may end before the run does.
+        """
+        self.notices.append(notice)
+        if self.keep_notices:
+            self.keep_notices(self)
+        else:
+            self._show_progress()
 
     def _sync_account(self, account):
         for _page in range(self.backend._sync_max_pages):
@@ -112,7 +130,7 @@ class TransactionSync:
                 if str(e) != "HISTORY_SYNC_FORBIDDEN:SKIP":
                     raise
                 account.sync_cursor = WITHOUT_HISTORY
-                self.notices.append(
+                self._add_notice(
                     _(
                         "%s: transactions older than the period Tesote serves were not read",
                         account.name,
@@ -151,10 +169,8 @@ class TransactionSync:
         if page.get("next_cursor"):
             account.sync_cursor = page["next_cursor"]
         account.page_to_store = False
-        self.env.cr.commit()
-
         if position in NO_POSITION and page.get("cursor_resolved_from") == "stored":
-            self.notices.append(
+            self._add_notice(
                 _(
                     "%s: Tesote continued after transactions it had already sent to this API token, "
                     "and some of them may be missing here. To read them, create a new API token in "
@@ -162,6 +178,7 @@ class TransactionSync:
                     account.name,
                 )
             )
+        self.env.cr.commit()
 
         added, modified, removed = (
             len(page.get(kind, [])) for kind in ("added", "modified", "removed")

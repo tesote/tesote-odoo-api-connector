@@ -34,19 +34,14 @@ class TesoteImporter:
     def _import_account(self, account_data: dict[str, Any]) -> None:
         """Create the account, or update it when it exists, archived or not."""
         TesoteAccount = self.env["tesote.account"]
+        backend = self.env["tesote.backend"].browse(self.backend_id)
 
-        existing = TesoteAccount.with_context(active_test=False).search(
-            [
-                ("tesote_id", "=", account_data["id"]),
-                ("backend_id", "=", self.backend_id),
-            ]
-        )
+        existing = TesoteAccount._find_by_tesote_id(backend, account_data["id"])
 
         if existing:
             existing.update_from_tesote(account_data)
             _logger.info(f"Updated account {account_data['id']}")
         else:
-            backend = self.env["tesote.backend"].browse(self.backend_id)
             TesoteAccount.create_from_tesote(backend, account_data)
             _logger.info(f"Created account {account_data['id']}")
 
