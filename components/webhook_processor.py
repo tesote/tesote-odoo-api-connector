@@ -79,10 +79,12 @@ class WebhookProcessor:
             self._import_account(self._account_id(data, "account_id", "id"), backend)
             return True
         if event_type == "sync.updates_available":
-            return self._sync_transactions(self._account_id(data, "account_id", "id"), backend)
+            return self._sync_transactions(
+                self._account_id(data, "account_id", "id"), webhook_event
+            )
         if event_type in ("transactions.created", "transactions.updated"):
             # Here "id" is the transaction's
-            return self._sync_transactions(self._account_id(data, "account_id"), backend)
+            return self._sync_transactions(self._account_id(data, "account_id"), webhook_event)
 
         raise ValueError(f"Unknown event type: {event_type}")
 
@@ -102,7 +104,8 @@ class WebhookProcessor:
             .search([("tesote_id", "=", account_id), ("backend_id", "=", backend.id)], limit=1)
         )
 
-    def _sync_transactions(self, account_id, backend):
+    def _sync_transactions(self, account_id, webhook_event):
+        backend = webhook_event.backend_id
         account = self._find_account(account_id, backend)
         if not account:
             _logger.info(f"Account {account_id} not found, importing it")
@@ -114,9 +117,33 @@ class WebhookProcessor:
             return True
 
         sync = TransactionSync(backend, TesoteAdapter(backend), deadline=self.deadline).run(account)
+        if sync.notices:
+            self._keep_notices(sync, account, webhook_event)
         if sync.failures:
             raise UserError("\n".join(sync.failures))
         return not sync.unfinished
+
+    def _keep_notices(self, sync, account, webhook_event):
+        """
+        Write what a person has to know in the event and in a sync log, as other syncs do.
+
+        A next attempt does not find it again, so it stays also when a later page failed.
+        """
+        notices = "\n".join(sync.notices)
+        webhook_event.processing_log = "\n".join(
+            filter(None, [webhook_event.processing_log, notices])
+        )
+        log = account.env["tesote.sync.log"].create_log(
+            account.backend_id, "webhook", account_id=account.id
+        )
+        log.set_warning(
+            notices,
+            records_added=sync.added,
+            records_modified=sync.modified,
+            records_removed=sync.removed,
+            api_calls=sync.api_calls,
+        )
+        self.env.cr.commit()
 
     def process_pending_events(self, limit=100):
         """

@@ -166,6 +166,49 @@ class TestWebhookEvents(TesoteCase, HttpCase):
         self.assertEqual(self.event("evt-2").status, "completed")
         self.assertEqual(self.account("acc-2").transaction_count, 300)
 
+    def assert_notice_kept_once(self):
+        """In the event, and in a sync log as for a sync that a person starts."""
+        self.assertEqual(self.event().processing_log.count("new API token"), 1)
+        log = self.env["tesote.sync.log"].search([("operation", "=", "webhook")])
+        self.assertRecordValues(log, [{"status": "warning", "account_id": self.account().id}])
+        self.assertIn("new API token", log.details)
+
+    def test_what_a_person_has_to_know_about_a_sync_is_kept(self):
+        self.tesote.add_movements("acc-1", 150)
+        self.tesote.positions["acc-1"] = "cursor-100"
+        self.deliver("sync.updates_available", {"id": "acc-1"})
+
+        self.run_scheduled_action()
+        self.run_scheduled_action()
+
+        self.assertRecordValues(
+            self.event(), [{"status": "completed", "retry_count": 0, "next_retry_at": False}]
+        )
+        self.assertEqual(len(self.tesote.sync_calls), 1, "nothing is tried again for a notice")
+        self.assert_notice_kept_once()
+
+        self.deliver("sync.updates_available", {"id": "acc-1"}, event_id="evt-2")
+        self.run_scheduled_action()
+        self.assertEqual(self.event("evt-2").status, "completed")
+        self.assertFalse(self.event("evt-2").processing_log)
+        self.assert_notice_kept_once()
+
+    def test_a_notice_is_kept_when_a_later_page_fails(self):
+        self.tesote.add_movements("acc-1", 350)
+        self.tesote.positions["acc-1"] = "cursor-100"
+        self.tesote.fail_sync_calls = {2}
+        self.deliver("sync.updates_available", {"id": "acc-1"})
+
+        self.run_scheduled_action()
+        self.assertRecordValues(self.event(), [{"status": "failed", "retry_count": 1}])
+        self.assert_notice_kept_once()
+
+        self.event().next_retry_at = fields.Datetime.now() - timedelta(minutes=1)
+        self.run_scheduled_action()
+        self.assertEqual(self.event().status, "completed")
+        self.assertEqual(self.account().transaction_count, 250)
+        self.assert_notice_kept_once()
+
     def test_a_failed_event_is_tried_again(self):
         self.tesote.down = True
         self.deliver("accounts.created", {"id": "acc-1"})

@@ -14,12 +14,11 @@ from odoo.tools import mute_logger
 
 @tagged("post_install", "-at_install")
 class TestTwoImports(BaseCase):
-    """Really commits, so it removes what it creates."""
+    """Really commits, so it removes what it created, and nothing else."""
 
     def setUp(self):
         super().setUp()
         self.registry = Registry(get_db_name())
-        self.addCleanup(self.remove)
         with self.registry.cursor() as cr:
             env = api.Environment(cr, SUPERUSER_ID, {})
             bank, suspense = env["account.account"].create(
@@ -42,20 +41,26 @@ class TestTwoImports(BaseCase):
                     "odoo_account_id": bank.id,
                 }
             )
-            account._get_adjustment_journal()
+            journals = env["account.journal"].search([])
+            journal = account._get_adjustment_journal() - journals  # empty when there was one
             self.account_id = account.id
+            self.bank_id = bank.id
+            created = [(each._name, each.ids) for each in (backend, journal, bank + suspense)]
+        # Only now are they in the database: a setUp that fails before leaves nothing to remove
+        self.addCleanup(self.remove, created)
 
-    def remove(self):
+    def remove(self, created):
         with self.registry.cursor() as cr:
             env = api.Environment(cr, SUPERUSER_ID, {})
-            self.entries(env).button_draft()
-            self.entries(env).with_context(force_delete=True).unlink()
-            env["tesote.backend"].search([]).unlink()
-            env["account.journal"].search([("code", "=", "TSADJ")]).unlink()
-            env["account.account"].search([("code", "in", ["199001", "199002"])]).unlink()
+            entries = self.entries(env)
+            entries.button_draft()
+            entries.with_context(force_delete=True).unlink()
+            for model, ids in created:
+                env[model].browse(ids).unlink()
 
     def entries(self, env):
-        return env["account.move"].search([("ref", "=", "TESOTE-BAL-acc-1")])
+        """The entries on the bank account that this test created."""
+        return env["account.move"].search([("line_ids.account_id", "=", self.bank_id)])
 
     def test_the_difference_is_posted_once(self):
         with self.registry.cursor() as first_cr, self.registry.cursor() as second_cr:

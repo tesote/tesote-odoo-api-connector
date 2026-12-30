@@ -28,7 +28,7 @@ class TestWebhookProcessor(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.importer = self.TesoteAccountImporter.return_value.run
         self.sync = self.TransactionSync.return_value.run
-        self.sync.return_value = MagicMock(failures=[], unfinished=[])
+        self.sync.return_value = MagicMock(failures=[], unfinished=[], notices=[])
 
     def process(self, event_type, data):
         """Process an event; the mocks know only the calls of this one."""
@@ -97,7 +97,7 @@ class TestWebhookProcessor(unittest.TestCase):
 
     def test_an_unfinished_sync_stays_pending(self):
         """Test that the next run continues a long backlog."""
-        self.sync.return_value = MagicMock(failures=[], unfinished=["Account: stopped"])
+        self.sync.return_value = MagicMock(failures=[], unfinished=["Account: stopped"], notices=[])
 
         self.assertTrue(self.process("sync.updates_available", {"id": "acc_1"}))
 
@@ -106,7 +106,7 @@ class TestWebhookProcessor(unittest.TestCase):
 
     def test_failures_are_recorded_after_a_rollback(self):
         """Test everything that makes an event fail."""
-        self.sync.return_value = MagicMock(failures=["Account: 502"], unfinished=[])
+        self.sync.return_value = MagicMock(failures=["Account: 502"], unfinished=[], notices=[])
         for event_type, data, message in (
             ("sync.updates_available", {"id": "acc_1"}, "Account: 502"),
             ("sync.updates_available", {"new_transactions": 1}, "Missing account ID"),
