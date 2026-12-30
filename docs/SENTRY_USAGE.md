@@ -71,7 +71,7 @@ Tesote API REQUEST: POST https://api.tesote.com/api/v2/accounts/acc_123/transact
   headers:
     Authorization: ***REDACTED***
     Content-Type: application/json
-    User-Agent: TesoteOdooConnector/18.0.1.1.0 (API/v2; Odoo/18.0; Python/requests)
+    User-Agent: TesoteOdooConnector/18.0.1.2.0 (API/v2; Odoo/18.0; Python/requests)
   body:
     cursor: "csr_abc123"
     count: 100
@@ -241,7 +241,7 @@ uv run pytest
 All captured errors appear in your Sentry dashboard with:
 
 - **Environment**: production/staging/development
-- **Release**: tesote_connector@18.0.1.1.0
+- **Release**: tesote_connector@18.0.1.2.0
 - **Tags**: module=tesote_connector, odoo_version=18.0
 - **Context**: Request data, user info (if `send_default_pii=True`)
 

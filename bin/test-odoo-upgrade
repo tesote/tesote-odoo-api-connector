@@ -1,0 +1,45 @@
+#!/bin/bash
+# Installs an earlier version of the module in a real Odoo 18, fills it with records of several
+# companies, upgrades it to the one in this directory and checks who sees what. Like bin/test-odoo,
+# it needs only Docker and touches nothing of the development environment.
+#
+# Usage: bin/test-odoo-upgrade [commit]     the commit to upgrade from; default: 18.0.1.1.0
+set -euo pipefail
+
+run="tesote-test-upgrade-$$"
+module_path="$(cd "$(dirname "$0")/.." && pwd)"
+old_path="$(mktemp -d)"
+
+cleanup() {
+    docker rm -f "$run-odoo" "$run-db" > /dev/null 2>&1 || true
+    docker network rm "$run" > /dev/null 2>&1 || true
+    rm -rf "$old_path"
+}
+trap cleanup EXIT
+
+git -C "$module_path" archive "${1:-73cd887}" | tar -x -C "$old_path"
+chmod -R a+rX "$old_path"
+
+docker network create "$run" > /dev/null
+docker run -d --name "$run-db" --network "$run" --tmpfs /var/lib/postgresql/data \
+    -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres \
+    postgres:15-alpine -c fsync=off > /dev/null
+
+odoo() { # <path of the module> <arguments of odoo>
+    local path="$1"
+    shift
+    docker run --rm -i --name "$run-odoo" --network "$run" \
+        -v "$path:/mnt/extra-addons/tesote_connector:ro" \
+        -e HOST="$run-db" -e USER=odoo -e PASSWORD=odoo \
+        odoo:18.0 odoo "$@" -d tesote_test --log-level=warn 2>&1
+}
+
+odoo "$old_path" -i tesote_connector --without-demo=all --stop-after-init < /dev/null
+odoo "$old_path" shell --no-http < "$module_path/tests/upgrade/fill.py" | tee "$old_path/log"
+grep -q "^FILLED" "$old_path/log"
+odoo "$module_path" -u tesote_connector --stop-after-init < /dev/null | tee "$old_path/log"
+if grep -qE " (ERROR|CRITICAL) " "$old_path/log"; then
+    exit 1
+fi
+odoo "$module_path" shell --no-http < "$module_path/tests/upgrade/check.py" | tee "$old_path/log"
+grep -q "^CHECKED" "$old_path/log"

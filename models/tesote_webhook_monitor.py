@@ -67,12 +67,12 @@ class TesoteWebhookMonitor(models.Model):
 
     @api.model
     def update_metrics(self, webhook_event):
-        """Update monitoring metrics when a webhook event is processed"""
-        backend = webhook_event.webhook_config_id.backend_id
-        today = fields.Date.today()
-        current_hour = datetime.now().hour
+        """Add a processed webhook event to the figures of the hour it was received in"""
+        backend = webhook_event.backend_id
+        today = webhook_event.received_at.date()
+        current_hour = webhook_event.received_at.hour
 
-        # Find or create today's monitor record
+        # Find or create the monitor record of that hour
         monitor = self.search(
             [("date", "=", today), ("hour", "=", current_hour), ("backend_id", "=", backend.id)],
             limit=1,
@@ -320,14 +320,50 @@ class TesoteWebhookMonitor(models.Model):
 
     @api.model
     def update_recent_metrics(self):
-        """Update metrics for recent webhook events (last 10 minutes)"""
-        cutoff_time = fields.Datetime.now() - timedelta(minutes=10)
-        recent_events = self.env["tesote.webhook.event"].search(
-            [("received_at", ">=", cutoff_time), ("status", "in", ["completed", "failed"])]
-        )
+        """
+        Count again the hours of the events that were processed in the last 10 minutes.
 
-        for event in recent_events:
-            self.update_metrics(event)
+        From zero: this runs more often than that, and an event that failed may succeed later.
+        """
+        cutoff_time = fields.Datetime.now() - timedelta(minutes=10)
+        # sudo: the figures are of the webhook, whatever companies its accounts have
+        Event = self.env["tesote.webhook.event"].sudo()
+        processed = [("status", "in", ["completed", "failed"])]
+        recent_events = Event.search([("write_date", ">=", cutoff_time), *processed])
+        hours = {
+            (event.backend_id, event.received_at.replace(minute=0, second=0, microsecond=0))
+            for event in recent_events
+        }
+
+        for backend, start in hours:
+            self.search(
+                [
+                    ("date", "=", start.date()),
+                    ("hour", "=", start.hour),
+                    ("backend_id", "=", backend.id),
+                ]
+            ).write(
+                {
+                    "total_received": 0,
+                    "total_processed": 0,
+                    "total_failed": 0,
+                    "total_retried": 0,
+                    "avg_processing_time": 0.0,
+                    "max_processing_time": 0.0,
+                    "min_processing_time": 0.0,
+                    "metrics_by_type": json.dumps({}),
+                    "signature_failures": 0,
+                }
+            )
+            for event in Event.search(
+                [
+                    ("backend_id", "=", backend.id),
+                    ("received_at", ">=", start),
+                    ("received_at", "<", start + timedelta(hours=1)),
+                    *processed,
+                ]
+            ):
+                self.update_metrics(event)
 
     def get_hourly_chart_data(self):
         """Get data for hourly chart visualization"""

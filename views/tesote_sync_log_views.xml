@@ -10,6 +10,7 @@
             <list string="Sync Logs" create="false" edit="false" delete="false">
                 <field name="start_date" string="Time"/>
                 <field name="operation" string="Operation"/>
+                <field name="company_id" groups="base.group_multi_company" optional="show"/>
                 <field name="account_id" optional="show"/>
                 <field name="status" string="Status" widget="badge" decoration-success="status == 'success'" decoration-warning="status == 'warning'" decoration-danger="status == 'error'" decoration-info="status in ('started', 'in_progress')"/>
                 <field name="duration" string="Duration (s)" optional="show"/>
@@ -42,6 +43,7 @@
                             <field name="backend_id"/>
                             <field name="operation"/>
                             <field name="status"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
                             <field name="account_id" invisible="not account_id"/>
                             <field name="user_id"/>
                             <field name="is_background"/>

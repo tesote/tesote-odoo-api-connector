@@ -48,6 +48,11 @@ jobs:
     name: Real Odoo 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the upgrade test installs an earlier commit
 
       - name: Install the module in Odoo and run its tests
         run: bin/test-odoo
+
+      - name: Upgrade an earlier version and check who sees what
+        run: bin/test-odoo-upgrade

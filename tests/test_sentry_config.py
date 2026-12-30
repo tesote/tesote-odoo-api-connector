@@ -48,7 +48,7 @@ class TestSentryConfig:
             assert "before_send" in call_kwargs
             assert call_kwargs["environment"] == "production"
             assert call_kwargs["send_default_pii"] is True
-            assert call_kwargs["release"] == "tesote_connector@18.0.1.1.0"
+            assert call_kwargs["release"] == "tesote_connector@18.0.1.2.0"
 
     def test_init_sentry_import_error(self):
         """Test Sentry initialization when SDK is not installed."""

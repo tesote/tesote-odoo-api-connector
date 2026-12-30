@@ -342,3 +342,33 @@ class TestWebhookEvents(TesoteCase, HttpCase):
 
         monitor = self.env["tesote.webhook.monitor"].search([])
         self.assertEqual((monitor.backend_id, monitor.total_processed), (self.backend, 1))
+
+    def test_the_figures_count_an_event_once(self):
+        self.tesote.down = True
+        self.deliver("accounts.created", {"id": "acc-1"})
+        self.run_scheduled_action()
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+
+        monitor = self.env["tesote.webhook.monitor"].search([])
+        self.assertRecordValues(
+            monitor, [{"total_received": 1, "total_processed": 0, "total_failed": 1}]
+        )
+
+        self.tesote.down = False
+        self.on_its_own_cursor(self.event(), "action_retry")
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+        self.assertRecordValues(
+            monitor,
+            [
+                {
+                    "total_received": 1,
+                    "total_processed": 1,
+                    "total_failed": 0,
+                    "total_retried": 1,
+                    "success_rate": 100.0,
+                }
+            ],
+        )
+        by_type = json.loads(monitor.metrics_by_type)
+        self.assertEqual(by_type["accounts.created"]["received"], 1)

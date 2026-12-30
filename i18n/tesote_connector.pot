@@ -695,6 +695,40 @@ msgstr ""
 #. odoo-python
 #: code:addons/tesote_connector/models/tesote_account.py:0
 #, python-format
+msgid "Its Odoo account does not belong to %s"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "The suspense account of the API settings does not belong to %(company)s. Add %(company)s to the companies of that Odoo account"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+msgid "The connection to Tesote belongs to another company. Select all your companies in the company selector and open it again. If that does not show it, ask the accounting manager of that company."
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_sync_log__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_transaction__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_webhook_event__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_backend__company_id
+msgid "Company"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_account__company_id
+msgid "Only this company sees the account and its transactions, and its entries are posted there. A new account starts in the company of the API settings"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
 msgid "The Odoo account is linked to %s too. Link each one to an Odoo account of its own"
 msgstr ""
 

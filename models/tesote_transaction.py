@@ -57,6 +57,10 @@ class TesoteTransaction(models.Model):
         readonly=True,
     )
 
+    company_id = fields.Many2one(
+        "res.company", string="Company", related="account_id.company_id", store=True, index=True
+    )
+
     amount = fields.Monetary(
         string="Amount",
         required=True,
@@ -164,7 +168,7 @@ class TesoteTransaction(models.Model):
         }
 
         # Both lines carry the amount in the transaction's currency and its value in the company's
-        company = self.backend_id.company_id
+        company = self.company_id
         amount = abs(self.amount)
         balance = self.currency_id._tesote_convert(amount, company, self.transaction_date)
         debit_account, credit_account = self._get_accounts()
@@ -204,7 +208,7 @@ class TesoteTransaction(models.Model):
         journal = self.env["account.journal"].search(
             [
                 ("type", "=", "bank"),
-                ("company_id", "=", self.backend_id.company_id.id),
+                ("company_id", "=", self.company_id.id),
                 ("code", "=", "TESOT"),
             ],
             limit=1,
@@ -216,7 +220,7 @@ class TesoteTransaction(models.Model):
                     "name": "Tesote Bank",
                     "code": "TESOT",  # Odoo keeps five characters
                     "type": "bank",
-                    "company_id": self.backend_id.company_id.id,
+                    "company_id": self.company_id.id,
                 }
             )
 
@@ -237,7 +241,7 @@ class TesoteTransaction(models.Model):
 
     def _find_company_account(self, code, account_type):
         """The company's account with that code, or else its first one of that type."""
-        company = self.backend_id.company_id
+        company = self.company_id
         Account = self.env["account.account"].with_company(company)
         company_domain = Account._check_company_domain(company)
         return Account.search([*company_domain, ("code", "=", code)], limit=1) or Account.search(
@@ -315,7 +319,7 @@ class TesoteTransaction(models.Model):
                 [("name", "=", data.get("iso_currency_code", "USD"))], limit=1
             )
             if not currency:
-                currency = self.env.company.currency_id
+                currency = account.company_id.currency_id
 
         # Determine status based on pending flag
         status = "pending" if data.get("pending", False) else "completed"

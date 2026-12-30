@@ -28,6 +28,7 @@ class TesoteAccount(models.Model):
     _inherit = "tesote.binding"
     _description = "Tesote Account"
     _rec_name = "name"
+    _check_company_auto = True
 
     name = fields.Char(string="Account Name", required=True, help="Display name of the account")
 
@@ -45,6 +46,19 @@ class TesoteAccount(models.Model):
         required=True,
         ondelete="cascade",
         help="Tesote backend instance",
+    )
+
+    company_id = fields.Many2one(
+        "res.company",
+        string="Company",
+        compute="_compute_company_id",
+        store=True,
+        readonly=False,
+        required=True,
+        precompute=True,
+        index=True,
+        help="Only this company sees the account and its transactions, and its entries are posted "
+        "there. A new account starts in the company of the API settings",
     )
 
     partner_id = fields.Many2one("res.partner", string="Partner", help="Linked partner/customer")
@@ -109,6 +123,7 @@ class TesoteAccount(models.Model):
     odoo_account_id = fields.Many2one(
         "account.account",
         string="Odoo Account",
+        check_company=True,
         help="Odoo accounting account linked to this Tesote account for journal entries",
         domain="[('account_type', 'in', ['asset_cash', 'liability_credit_card', 'asset_current'])]",
     )
@@ -121,6 +136,21 @@ class TesoteAccount(models.Model):
         ),
     ]
 
+    @api.depends("backend_id")
+    def _compute_company_id(self):
+        """The company of the settings, or the one whose Odoo account it is linked to."""
+        for account in self:
+            company = account.backend_id.company_id
+            owners = account.odoo_account_id.company_ids
+            if len(owners) == 1 and not self._is_account_of(account.odoo_account_id, company):
+                company = owners
+            account.company_id = company
+
+    @api.model
+    def _is_account_of(self, odoo_account, company):
+        """Whether a company can post on an Odoo account: its own, a shared one or its parent's."""
+        return bool(odoo_account.filtered_domain(odoo_account._check_company_domain(company)))
+
     def sync_from_tesote(self):
         """
         Synchronize account data from Tesote API.
@@ -128,11 +158,13 @@ class TesoteAccount(models.Model):
         Fetches latest account information and updates local record.
         """
         self.ensure_one()
+        self.check_access("write")
 
         # For now, just update from API
         from ..components.adapter import TesoteAdapter
 
-        adapter = TesoteAdapter(self.backend_id)
+        # sudo: the settings may be of another company
+        adapter = TesoteAdapter(self.backend_id.sudo())
 
         # Get account data from API
         account_data = adapter.get_account(self.tesote_id)
@@ -159,8 +191,10 @@ class TesoteAccount(models.Model):
             date_to: End date for import
         """
         self.ensure_one()
+        self.check_access("write")
 
-        return self.backend_id.import_transactions(
+        # sudo: the settings may be of another company
+        return self.backend_id.sudo().import_transactions(
             account_ids=[self.id], date_from=date_from, date_to=date_to
         )
 
@@ -197,7 +231,7 @@ class TesoteAccount(models.Model):
         self.ensure_one()
         self.check_access("write")
         # Whatever company the person works in at the moment
-        self = self.with_company(self.backend_id.company_id)
+        self = self.with_company(self.company_id)
 
         # Check if account is mapped to Odoo
         if not self.odoo_account_id:
@@ -205,7 +239,7 @@ class TesoteAccount(models.Model):
             return False
 
         # Check if suspense account is configured
-        if not self.backend_id.suspense_account_id:
+        if not self._get_suspense_account():
             _logger.warning(
                 f"Suspense account not configured on backend, skipping balance sync for {self.name}"
             )
@@ -243,9 +277,13 @@ class TesoteAccount(models.Model):
         # Create adjustment journal entry
         return self._create_balance_adjustment(difference)
 
+    def _get_suspense_account(self):
+        """The counter-account of the balance entries, from settings that may be another company's."""
+        return self.sudo().backend_id.suspense_account_id
+
     def _get_odoo_account_currency(self):
         """The currency the linked Odoo account is kept in: its own, or the company's."""
-        return self.odoo_account_id.currency_id or self.backend_id.company_id.currency_id
+        return self.odoo_account_id.currency_id or self.company_id.currency_id
 
     def _balance_entry_obstacle(self):
         """Why no balance entry can be posted for this mapped account, or False when one can."""
@@ -253,6 +291,16 @@ class TesoteAccount(models.Model):
 
         if not self.balance_received:
             return _("Tesote sent no balance for it. Turn balances in the API on in Tesote")
+
+        if not self._is_account_of(self.odoo_account_id, self.company_id):
+            return _("Its Odoo account does not belong to %s", self.company_id.name)
+
+        if not self._is_account_of(self._get_suspense_account(), self.company_id):
+            return _(
+                "The suspense account of the API settings does not belong to %(company)s. "
+                "Add %(company)s to the companies of that Odoo account",
+                company=self.company_id.name,
+            )
 
         currency = self._get_odoo_account_currency()
         if self.currency_id != currency:
@@ -262,8 +310,12 @@ class TesoteAccount(models.Model):
                 odoo=currency.name,
             )
 
-        others = self.search(
+        # A company that shares the Odoo account has its own lines there. A parent counts its branches'
+        others = self.sudo().search(
             [
+                "|",
+                ("company_id", "child_of", self.company_id.id),
+                ("company_id", "parent_of", self.company_id.id),
                 ("odoo_account_id", "=", self.odoo_account_id.id),
                 ("currency_id", "=", self.currency_id.id),
                 ("id", "!=", self.id),
@@ -276,13 +328,13 @@ class TesoteAccount(models.Model):
             )
 
         today = fields.Date.context_today(self)
-        return currency._tesote_rate_obstacle(self.backend_id.company_id, today)
+        return currency._tesote_rate_obstacle(self.company_id, today)
 
     def _get_odoo_account_balance(self):
         """
         Calculate the current balance of the linked Odoo account.
 
-        Adds up the posted lines of the backend's company (an account can be shared by several):
+        Adds up the posted lines of this account's company (an Odoo account can be shared by several):
         debit - credit, or the amount in currency when the account has a currency of its own.
 
         Returns:
@@ -293,7 +345,7 @@ class TesoteAccount(models.Model):
         if not self.odoo_account_id:
             return 0.0
 
-        company = self.backend_id.company_id
+        company = self.company_id
         currency = self._get_odoo_account_currency()
         domain = [
             ("account_id", "=", self.odoo_account_id.id),
@@ -328,7 +380,7 @@ class TesoteAccount(models.Model):
         journal = self._get_adjustment_journal()
 
         # Prepare move values
-        company = self.backend_id.company_id
+        company = self.company_id
         today = fields.Date.context_today(self)  # a day later in UTC, in the evening of America
         move_vals = {
             "journal_id": journal.id,
@@ -357,7 +409,7 @@ class TesoteAccount(models.Model):
             )
             for account, sign in (
                 (self.odoo_account_id, 1),
-                (self.backend_id.suspense_account_id, -1),
+                (self._get_suspense_account(), -1),
             )
         ]
 
@@ -379,7 +431,7 @@ class TesoteAccount(models.Model):
         journal = self.env["account.journal"].search(
             [
                 ("type", "=", "general"),
-                ("company_id", "=", self.backend_id.company_id.id),
+                ("company_id", "=", self.company_id.id),
                 ("code", "=", "TSADJ"),
             ],
             limit=1,
@@ -391,7 +443,7 @@ class TesoteAccount(models.Model):
                     "name": _("Tesote Adjustments"),
                     "code": "TSADJ",
                     "type": "general",
-                    "company_id": self.backend_id.company_id.id,
+                    "company_id": self.company_id.id,
                 }
             )
             _logger.info("Created Tesote Adjustments journal")

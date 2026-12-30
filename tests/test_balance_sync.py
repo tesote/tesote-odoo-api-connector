@@ -77,10 +77,8 @@ class TestSyncBalanceToOdoo:
         account._get_odoo_account_currency = Mock(return_value=currency)
         account._balance_entry_obstacle = Mock(return_value=False)
 
-        backend = Mock()
-        backend.suspense_account_id = Mock()
-        backend.company_id = Mock(id=1)
-        account.backend_id = backend
+        account._get_suspense_account = Mock()
+        account.company_id = Mock(id=1)
 
         account.env = MagicMock()
 
@@ -106,7 +104,7 @@ class TestSyncBalanceToOdoo:
         """Test that sync is skipped when suspense account not configured."""
         from models.tesote_account import TesoteAccount
 
-        mock_account.backend_id.suspense_account_id = False
+        mock_account._get_suspense_account = Mock(return_value=False)
         mock_account.sync_balance_to_odoo = TesoteAccount.sync_balance_to_odoo.__get__(
             mock_account, TesoteAccount
         )
@@ -236,7 +234,7 @@ class TestGetOdooAccountBalance:
         account = Mock(spec=TesoteAccount)
         account.ensure_one = Mock()
         account.odoo_account_id = Mock(id=10)
-        account.backend_id = Mock(company_id=Mock(id=3, currency_id=company_currency))
+        account.company_id = Mock(id=3, currency_id=company_currency)
         account._get_odoo_account_currency = Mock(
             return_value=account_currency if own_currency else company_currency
         )
@@ -264,11 +262,7 @@ class TestGetAdjustmentJournal:
         from models.tesote_account import TesoteAccount
 
         account = Mock(spec=TesoteAccount)
-
-        backend = Mock()
-        backend.company_id = Mock(id=1)
-        account.backend_id = backend
-
+        account.company_id = Mock(id=1)
         account.env = MagicMock()
 
         return account
@@ -344,7 +338,7 @@ class TestCreateBalanceAdjustment:
         account.name = "Test Account"
         account.tesote_id = "acc_123"
         account.odoo_account_id = Mock(id=10)
-        account.backend_id = Mock(suspense_account_id=Mock(id=20))
+        account._get_suspense_account = Mock(return_value=Mock(id=20))
         account._get_odoo_account_currency = Mock(
             return_value=Mock(id=2, _tesote_convert=Mock(return_value=converted))
         )

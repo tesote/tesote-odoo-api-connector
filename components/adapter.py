@@ -183,7 +183,7 @@ class TesoteAdapter:
         if not self._session:
             self._session = requests.Session()
             # Get module version from manifest
-            module_version = getattr(self.backend, "_module_version", "18.0.1.1.0")
+            module_version = getattr(self.backend, "_module_version", "18.0.1.2.0")
             self._session.headers.update(
                 {
                     "Authorization": f"Bearer {self.api_token}",

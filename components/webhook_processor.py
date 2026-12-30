@@ -76,7 +76,9 @@ class WebhookProcessor:
         data = webhook_event.get_payload_data().get("data") or {}
 
         if event_type in ("accounts.created", "accounts.updated"):
-            self._import_account(self._account_id(data, "account_id", "id"), backend)
+            account_id = self._account_id(data, "account_id", "id")
+            self._import_account(account_id, backend)
+            webhook_event.account_id = self._find_account(account_id, backend)
             return True
         if event_type == "sync.updates_available":
             return self._sync_transactions(
@@ -111,6 +113,7 @@ class WebhookProcessor:
             _logger.info(f"Account {account_id} not found, importing it")
             self._import_account(account_id, backend)
             account = self._find_account(account_id, backend)
+            webhook_event.account_id = account
 
         if not account.active:
             _logger.info(f"Account {account_id} is archived, its transactions are not synced")

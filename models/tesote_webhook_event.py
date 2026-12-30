@@ -76,6 +76,22 @@ class TesoteWebhookEvent(models.Model):
     backend_id = fields.Many2one(
         "tesote.backend", string="Backend", required=True, ondelete="cascade"
     )
+    account_id = fields.Many2one(
+        "tesote.account",
+        string="Account",
+        compute="_compute_account_id",
+        store=True,
+        index=True,
+        help="The account the event is about, once it is known here",
+    )
+    company_id = fields.Many2one(
+        "res.company",
+        string="Company",
+        compute="_compute_company_id",
+        store=True,
+        index=True,
+        help="Only this company sees the event, which names its account",
+    )
     ip_address = fields.Char(string="IP Address", help="IP address of webhook sender")
     raw_body = fields.Text(string="Raw Body", help="Raw webhook request body for debugging")
 
@@ -89,6 +105,30 @@ class TesoteWebhookEvent(models.Model):
         ("event_id_unique", "UNIQUE(event_id)", "Event ID must be unique for idempotency"),
     ]
     _inherit = ["mail.thread"]
+
+    @api.depends("payload", "backend_id")
+    def _compute_account_id(self):
+        accounts = {
+            (account.backend_id, account.tesote_id): account
+            for account in self.env["tesote.account"]
+            .with_context(active_test=False)
+            .search([("backend_id", "in", self.backend_id.ids)])
+        }
+        for event in self:
+            payload = event.get_payload_data()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            data = data if isinstance(data, dict) else {}
+            # Of a movement "id" is its own, and no account has it
+            tesote_id = str(data.get("account_id") or data.get("id"))
+            event.account_id = accounts.get((event.backend_id, tesote_id))
+
+    @api.depends("account_id.company_id", "backend_id")
+    def _compute_company_id(self):
+        """The company of the account, or else the one it had before, or the settings'."""
+        for event in self:
+            event.company_id = (
+                event.account_id.company_id or event.company_id or event.backend_id.company_id
+            )
 
     def log_webhook_receipt(self, request):
         """Log webhook receipt details from request."""

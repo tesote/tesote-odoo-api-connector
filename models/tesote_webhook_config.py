@@ -312,8 +312,11 @@ class TesoteWebhookConfig(models.Model):
     def _compute_stats(self):
         """Compute webhook statistics."""
         for record in self:
-            events = self.env["tesote.webhook.event"].search(
-                [("webhook_config_id", "=", record.id)]
+            # sudo: the figures are of the webhook, whatever companies its accounts have
+            events = (
+                self.env["tesote.webhook.event"]
+                .sudo()
+                .search([("webhook_config_id", "=", record.id)])
             )
             record.total_received = len(events)
             record.total_processed = len(events.filtered(lambda e: e.status == "completed"))
@@ -415,6 +418,7 @@ class TesoteWebhookConfig(models.Model):
             # Get the singleton backend
             backend = self.env["tesote.backend"].search([], limit=1)
             if not backend:
+                backend._check_not_of_another_company()
                 raise UserError(
                     _("No backend configuration found. Please configure the backend first.")
                 )
