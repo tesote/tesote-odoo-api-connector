@@ -172,9 +172,10 @@ class TesoteAccount(models.Model):
         """The company of the settings, or the one whose Odoo account it is linked to."""
         self.ensure_one()
         company = self.backend_id.company_id
-        owners = self.odoo_account_id.company_ids
-        if not owners or self._is_account_of(self.odoo_account_id, company):
+        odoo_account = self.odoo_account_id
+        if not odoo_account or self._is_account_of(odoo_account, company):
             return company
+        owners = odoo_account.company_ids.filtered("active")
         # Of several companies nothing tells which one: the account stays where it is
         return owners if len(owners) == 1 else self.company_id or company
 
@@ -386,7 +387,14 @@ class TesoteAccount(models.Model):
                     ("ref", "=", self._get_balance_entry_ref()),
                     ("state", "=", "posted"),
                     ("company_id", "!=", self.company_id.id),
-                    ("reversal_move_ids", "not any", [("state", "=", "posted")]),
+                    (
+                        "reversal_move_ids",
+                        "not any",
+                        [
+                            ("state", "=", "posted"),
+                            ("reversal_move_ids", "not any", [("state", "=", "posted")]),
+                        ],
+                    ),
                 ],
                 limit=1,
             )

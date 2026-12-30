@@ -105,6 +105,20 @@ class TestChangingCompany(CompaniesCase):
         self.assertEqual(self.balance_of(bank, self.company), 100.0)
         self.assertEqual(self.log_of(branch).status, "success", self.log_of(branch).details)
 
+    def test_nothing_is_posted_when_the_reversal_was_itself_reversed(self):
+        branch = self.create_branch()
+        bank = self.create_bank(self.company)
+        self.post_and_move(self.account, branch, bank)
+
+        reversal = self.entry(self.account)._reverse_moves()
+        reversal.action_post()
+        reversal._reverse_moves().action_post()
+        self.assertEqual(self.balance_of(bank, self.company), 100.0, "the first entry counts again")
+        self.import_accounts(self.backend)
+
+        self.assertEqual(self.balance_of(bank, self.company), 100.0)
+        self.assertIn("balance entries in another company", self.log_of(branch).details)
+
     def test_nothing_is_posted_in_a_company_that_shares_the_odoo_account(self):
         bank = self.create_shared_account(self.company + self.other)
 
@@ -146,6 +160,22 @@ class TestChangingCompany(CompaniesCase):
 
         self.assertEqual(self.account.company_id, self.company)
         self.assertEqual(self.other_account.company_id, fourth)
+
+    def test_the_settings_leave_no_account_in_an_archived_company(self):
+        archived = self.setup_other_company(name="Archived company")["company"]
+        bank = self.create_bank(archived)
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE tesote_account SET odoo_account_id = %s WHERE id = %s",
+            (bank.id, self.account.id),
+        )
+        archived.active = False
+        self.env.flush_all()
+        self.env.invalidate_all()
+
+        self.backend.company_id = self.other
+
+        self.assertEqual(self.account.company_id, self.company)
 
     # The logs
 
