@@ -5,7 +5,7 @@ access_tesote_account_user,tesote.account.user,model_tesote_account,base.group_u
 access_tesote_account_manager,tesote.account.manager,model_tesote_account,account.group_account_manager,1,1,1,1
 access_tesote_transaction_user,tesote.transaction.user,model_tesote_transaction,base.group_user,1,0,0,0
 access_tesote_transaction_manager,tesote.transaction.manager,model_tesote_transaction,account.group_account_manager,1,1,1,1
-access_tesote_sync_log_user,tesote.sync.log.user,model_tesote_sync_log,base.group_user,1,1,1,0
+access_tesote_sync_log_user,tesote.sync.log.user,model_tesote_sync_log,base.group_user,1,0,0,0
 access_tesote_sync_log_manager,tesote.sync.log.manager,model_tesote_sync_log,account.group_account_manager,1,1,1,1
 access_tesote_webhook_config_manager,tesote.webhook.config.manager,model_tesote_webhook_config,account.group_account_manager,1,1,1,1
 access_tesote_webhook_event_user,tesote.webhook.event.user,model_tesote_webhook_event,base.group_user,1,0,0,0

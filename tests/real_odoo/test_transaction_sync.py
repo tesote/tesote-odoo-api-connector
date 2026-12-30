@@ -3,6 +3,8 @@
 
 """The three ways movements are synced: the scheduled action, the backend's button, one account."""
 
+from unittest.mock import patch
+
 from odoo.addons.tesote_connector.components.adapter import NetworkRetryableError
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -167,11 +169,102 @@ class TestTransactionSync(TesoteCase, TransactionCase):
         account = self.import_from_tesote("acc-1")
         self.tesote.add_movements("acc-1", 20)
         self.scheduled_sync()
-        account.sync_cursor = False
+        account.sync_cursor = "cursor-0"
 
         self.scheduled_sync()
 
+        self.assertEqual(len(self.tesote.sync_calls), 2)
         self.assertEqual(len(self.stored("acc-1")), 20)
+
+    def test_amounts_are_read_in_the_smallest_unit_of_their_currency(self):
+        for currency, cents, amount in (
+            ("USD", -1501, -15.01),
+            ("CLP", -250_000, -250_000.0),
+            ("KWD", 1501, 1.501),
+        ):
+            with self.subTest(currency=currency):
+                self.tesote.add_account(currency, currency=currency)
+                self.import_accounts(self.backend)
+                movement = self.tesote.movement(currency, 1, cents, iso_currency_code=currency)
+                self.tesote.events[currency] = [("added", movement)]
+                self.scheduled_sync()
+                self.assertRecordValues(
+                    self.stored(currency),
+                    [{"amount": amount, "currency_id": self.currency(currency)}],
+                )
+
+                self.stored(currency).amount = 0
+                self.tesote.events[currency].append(("modified", movement))
+                self.scheduled_sync()
+                self.assertEqual(self.stored(currency).amount, amount)
+
+    def test_the_upgrade_reads_the_stored_amounts_in_the_same_unit(self):
+        amounts = {"USD": (-15.01, -15.01), "CLP": (-2500.0, -250_000.0), "KWD": (15.01, 1.501)}
+        for currency, (stored, _amount) in amounts.items():
+            self.tesote.add_account(currency, currency=currency)
+            self.tesote.add_movements(currency, 1)
+        self.import_accounts(self.backend)
+        self.scheduled_sync()
+        for currency, (stored, _amount) in amounts.items():
+            self.env.cr.execute(
+                "UPDATE tesote_transaction SET amount = %s WHERE id = %s",
+                (stored, self.stored(currency).id),
+            )
+
+        self.run_upgrade_script("18.0.1.1.0", "post-read_amounts_in_smallest_unit.py")
+
+        for currency, (_stored, amount) in amounts.items():
+            self.assertEqual(self.stored(currency).amount, amount, currency)
+
+    def currency(self, name):
+        return self.env["res.currency"].search([("name", "=", name)]).id
+
+    def test_the_first_page_waits_in_odoo_when_it_cannot_be_stored(self):
+        """Tesote sends it only once: a second call without a cursor goes on after it."""
+        account = self.import_from_tesote("acc-1")
+        self.tesote.add_movements("acc-1", 150)
+        self.tesote.events["acc-1"][5][1]["date"] = None
+
+        for _attempt in range(2):
+            log = self.scheduled_sync()
+            self.assertFalse(self.stored("acc-1"))
+            self.assertEqual(log.status, "warning")
+
+        Transaction = type(self.env["tesote.transaction"])
+        with patch.object(Transaction, "_parse_date", lambda record, date: date or "2026-01-15"):
+            log = self.scheduled_sync()
+
+        self.assertEqual(log.status, "success", log.details)
+        self.assertEqual(len(self.stored("acc-1")), 150)
+        self.assertFalse(account.page_to_store)
+
+    def test_a_first_page_that_never_arrived_is_said(self):
+        self.import_from_tesote("acc-1")
+        self.tesote.add_movements("acc-1", 250)
+        self.tesote.lose_sync_answers = {1}
+        self.scheduled_sync()
+
+        log = self.scheduled_sync()
+
+        self.assertEqual(len(self.stored("acc-1")), 150)
+        self.assertEqual(log.status, "warning")
+        self.assertIn("Bank account acc-1", log.details)
+        self.assertIn("new API token", log.details)
+
+        self.tesote.positions.clear()  # what a new token does
+        self.backend.account_ids.sync_cursor = False
+        self.assertEqual(self.scheduled_sync().status, "success")
+        self.assertEqual(len(self.stored("acc-1")), 250)
+
+    def test_a_person_does_not_wait_longer_than_odoo_lets_a_request_run(self):
+        account = self.import_from_tesote("acc-1")
+        self.tesote.add_movements("acc-1", 250)
+        self.pages_take(40)
+
+        action = self.on_its_own_cursor(account, "import_transactions")
+
+        self.assertEqual(action["params"]["type"], "warning")
+        self.assertEqual(account.sync_cursor, "cursor-200")
 
     def test_a_failed_run_leaves_its_log(self):
         self.import_from_tesote("acc-1")

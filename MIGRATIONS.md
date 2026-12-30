@@ -65,6 +65,7 @@ This module uses a **custom migration framework** alongside Odoo's native ORM ta
 | Module version | Script | What it does |
 |----------------|--------|--------------|
 | `18.0.1.1.0` | `post-mark_received_balances.py` | Marks the stored balances that Tesote really sent (`balance_received`), by the payload stored next to them. Changes no balance and no accounting entry |
+| `18.0.1.1.0` | `post-read_amounts_in_smallest_unit.py` | Corrects the stored amounts of transactions in currencies whose smallest unit is not a hundredth. Changes no accounting entry |
 
 ### How Migrations Work
 

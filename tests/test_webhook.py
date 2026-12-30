@@ -213,6 +213,10 @@ class TestWebhookController(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures."""
+        clock = patch("controllers.webhook_controller.time.time", return_value=1234567899.0)
+        clock.start()
+        self.addCleanup(clock.stop)
+
         self.request = MagicMock()
         self.env = MagicMock()
         self.request.env = self.env
@@ -247,7 +251,9 @@ class TestWebhookController(unittest.TestCase):
             "X-Tesote-Webhook-Signature": "valid_signature",
             "X-Tesote-Webhook-Timestamp": "1234567890",
         }
-        mock_request.httprequest.data = b'{"data": {"id": "acc_123"}}'
+        mock_request.httprequest.data = (
+            b'{"id": "webhook_123", "event": "sync.updates_available", "data": {"id": "acc_123"}}'
+        )
         mock_request.httprequest.remote_addr = "192.168.1.1"
 
         # Mock webhook event model
@@ -283,7 +289,7 @@ class TestWebhookController(unittest.TestCase):
         self.assertEqual(created["timestamp"], datetime(2009, 2, 13, 23, 31, 30))
 
         # Should be processed after the answer
-        mock_event_model.schedule_processing.assert_called_once()
+        mock_event_model._schedule_processing.assert_called_once()
 
         # Should have updated webhook stats
         self.webhook_config.update_webhook_stats.assert_called_once()
@@ -350,7 +356,9 @@ class TestWebhookController(unittest.TestCase):
             "X-Tesote-Webhook-Signature": "valid_signature",
             "X-Tesote-Webhook-Timestamp": "1234567890",
         }
-        mock_request.httprequest.data = b'{"data": {"id": "acc_123"}}'
+        mock_request.httprequest.data = (
+            b'{"id": "webhook_duplicate", "event": "sync.updates_available", "data": {}}'
+        )
 
         # Mock duplicate event (idempotency check returns True)
         mock_event_model = MagicMock()

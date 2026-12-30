@@ -26,10 +26,14 @@ class TestWebhookProcessor(unittest.TestCase):
             patcher = patch(f"components.webhook_processor.{name}")
             setattr(self, name, patcher.start())
             self.addCleanup(patcher.stop)
+        self.importer = self.TesoteAccountImporter.return_value.run
         self.sync = self.TransactionSync.return_value.run
         self.sync.return_value = MagicMock(failures=[], unfinished=[])
 
     def process(self, event_type, data):
+        """Process an event; the mocks know only the calls of this one."""
+        for mock in (self.event, self.accounts, self.TesoteAccountImporter, self.TransactionSync):
+            mock.reset_mock()
         self.event.event_type = event_type
         self.event.get_payload_data.return_value = {"data": data}
         return self.processor.process_event(1)
@@ -51,11 +55,11 @@ class TestWebhookProcessor(unittest.TestCase):
                 with self.subTest(event_type=event_type, data=data):
                     self.assertTrue(self.process(event_type, data))
 
-                    self.TesoteAccountImporter.assert_called_with(self.backend.env, self.backend.id)
-                    self.TesoteAccountImporter.return_value.run.assert_called_with(
-                        "acc_1", self.TesoteAdapter.return_value
+                    self.TesoteAccountImporter.assert_called_once_with(
+                        self.backend.env, self.backend.id
                     )
-        self.assertEqual(self.event.log_processing_complete.call_count, 4)
+                    self.importer.assert_called_once_with("acc_1", self.TesoteAdapter.return_value)
+                    self.event.log_processing_complete.assert_called_once()
 
     def test_transactions_are_synced(self):
         """Test the events that say an account has new transactions."""
@@ -67,9 +71,11 @@ class TestWebhookProcessor(unittest.TestCase):
             with self.subTest(event_type=event_type):
                 self.assertTrue(self.process(event_type, data))
 
+                self.accounts.assert_called_once()
                 self.assertIn(("tesote_id", "=", "acc_1"), self.accounts.call_args[0][0])
-                self.sync.assert_called_with(self.accounts.return_value)
-        self.TesoteAccountImporter.assert_not_called()
+                self.sync.assert_called_once_with(self.accounts.return_value)
+                self.importer.assert_not_called()
+                self.event.log_processing_complete.assert_called_once()
 
     def test_an_unknown_account_is_imported_before_its_transactions(self):
         """Test sync.updates_available when the account does not exist."""
@@ -78,7 +84,7 @@ class TestWebhookProcessor(unittest.TestCase):
 
         self.assertTrue(self.process("sync.updates_available", {"id": "acc_1"}))
 
-        self.TesoteAccountImporter.return_value.run.assert_called_once()
+        self.importer.assert_called_once()
         self.sync.assert_called_once_with(account)
 
     def test_an_archived_account_is_left_alone(self):
@@ -139,7 +145,7 @@ class TestWebhookProcessor(unittest.TestCase):
         )
         self.assertIn(("processing_started_at", "<", now - timedelta(hours=1)), interrupted_domain)
         self.assertIn(("next_retry_at", "<=", now), due_domain)
-        self.event_model.schedule_processing.assert_not_called()
+        self.event_model._schedule_processing.assert_not_called()
 
     def test_a_run_that_takes_too_long_leaves_the_rest_to_the_next(self):
         """Test the limit in time."""
@@ -148,10 +154,10 @@ class TestWebhookProcessor(unittest.TestCase):
         self.event_model.search_count.return_value = 1
 
         with (
-            patch.object(self.processor, "process_event", return_value=True),
-            patch("components.webhook_processor.time.monotonic", side_effect=[0, 30, 61]),
+            patch.object(WebhookProcessor, "process_event", return_value=True),
+            patch("components.transaction_sync.monotonic", side_effect=[0, 30, 61]),
         ):
-            result = self.processor.process_pending_events()
+            result = WebhookProcessor(self.env).process_pending_events()
 
         self.assertEqual(result["processed"], 2)
-        self.event_model.schedule_processing.assert_called_once()
+        self.event_model._schedule_processing.assert_called_once()

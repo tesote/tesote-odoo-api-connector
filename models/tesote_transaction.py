@@ -13,8 +13,10 @@ from odoo.exceptions import UserError
 
 # Handle both package and direct imports for testing
 try:
+    from ..components.mapper import amount_from_tesote
     from ..utils.colored_logger import get_logger
 except ImportError:
+    from components.mapper import amount_from_tesote
     from utils.colored_logger import get_logger
 
 _logger = get_logger(__name__, category="sync")
@@ -55,10 +57,9 @@ class TesoteTransaction(models.Model):
         readonly=True,
     )
 
-    amount = fields.Float(
+    amount = fields.Monetary(
         string="Amount",
         required=True,
-        digits="Account",
         help="Transaction amount (negative for debits)",
     )
 
@@ -324,7 +325,7 @@ class TesoteTransaction(models.Model):
             "backend_id": account.backend_id.id,  # Explicitly set backend_id
             "tesote_id": data["transaction_id"],
             "name": data.get("name", "Transaction"),
-            "amount": data.get("amount", 0.0),
+            "amount": amount_from_tesote(data),
             "currency_id": currency.id,
             "transaction_date": self._parse_date(data.get("date")),
             "status": status,
@@ -359,7 +360,7 @@ class TesoteTransaction(models.Model):
 
         vals = {
             "name": data.get("name", "Transaction"),
-            "amount": data.get("amount", 0.0),
+            "amount": amount_from_tesote(data),
             "transaction_date": TesoteTransaction._parse_date(data.get("date")),
             "status": status,
             "description": data.get("name"),

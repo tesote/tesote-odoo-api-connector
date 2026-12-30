@@ -3,9 +3,14 @@
 
 """Who sees the connection to Tesote, and who sees only what it brought."""
 
+from unittest.mock import Mock
+
 from lxml import etree
 from odoo import Command
+from odoo.addons.tesote_connector.models import tesote_backend
+from odoo.api import call_kw
 from odoo.exceptions import AccessError
+from odoo.service.model import get_public_method
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 from .common import TesoteCase
@@ -82,6 +87,77 @@ class TestAccess(TesoteCase, TransactionCase):
                 .with_user(user)
                 .run(),
             )
+
+    def test_only_an_accounting_manager_starts_a_sync_or_an_entry(self):
+        """Each method checks it by itself, whatever the views show."""
+        self.config.enabled = True
+        event = self.env["tesote.webhook.event"].create(
+            {
+                "event_id": "evt-1",
+                "event_type": "sync.updates_available",
+                "payload": '{"data": {"id": "acc-1"}}',
+                "status": "failed",
+                "backend_id": self.backend.id,
+                "webhook_config_id": self.config.id,
+            }
+        )
+        account = self.backend.account_ids
+        thread = Mock()
+        self.patch(tesote_backend, "threading", thread)
+        self.tesote.sync_calls.clear()
+        logs = self.env["tesote.sync.log"].search([])
+        methods = [
+            (event, "process_webhook"),
+            (event, "action_retry"),
+            (event, "retry_failed_event"),
+            (event, "action_mark_completed"),
+            (self.backend, "test_connection"),
+            (self.backend, "import_accounts"),
+            (self.backend, "import_all_accounts"),
+            (self.backend, "sync_all_transactions"),
+            (self.backend, "sync_transactions_v2"),
+            (self.backend, "import_transactions"),
+            (account, "sync_from_tesote"),
+            (account, "import_transactions"),
+            (account, "sync_balance_to_odoo"),
+            (account.transaction_ids, "create_journal_entry"),
+            (self.config, "action_test_webhook"),
+            (self.config, "action_verify_signature"),
+            (self.config, "action_regenerate_secret"),
+            (self.config, "action_show_secret"),
+        ]
+        for user in self.others:
+            for record, method in methods:
+                Model = self.env[record._name].with_user(user)
+                self.assertTrue(get_public_method(Model, method))
+                self.assert_denied(
+                    f"{user.login} {record._name}.{method}",
+                    lambda: call_kw(Model, method, [record.ids], {}),
+                )
+        self.assertFalse(thread.mock_calls)
+        self.assertFalse(self.tesote.sync_calls)
+        self.assertEqual(event.status, "failed")
+        self.assertEqual(self.env["tesote.sync.log"].search([]), logs)
+
+        self.on_its_own_cursor(event, "action_retry", user=self.manager.id)
+        self.assertEqual(event.status, "completed", event.error_message)
+
+    def test_the_scheduled_actions_are_started_only_by_odoo(self):
+        triggers = self.env["ir.cron.trigger"].search([])
+        for model in ("tesote.webhook.event", "tesote.backend"):
+            Model = self.env[model].with_user(self.others[0])
+            for method in dir(type(Model)):
+                if "schedul" in method or "cron" in method:
+                    with self.subTest(f"{model}.{method}"), self.assertRaises(AccessError):
+                        call_kw(Model, get_public_method(Model, method).__name__, [], {})
+        self.assertEqual(self.env["ir.cron.trigger"].search([]), triggers)
+
+    def test_other_users_do_not_write_the_sync_logs(self):
+        log = self.last_log(self.backend)
+        for user in self.others:
+            Log = self.env["tesote.sync.log"].with_user(user)
+            self.assert_denied("change", lambda: Log.browse(log.id).set_success())
+            self.assert_denied("create", lambda: Log.create_log(self.backend, "manual_sync"))
 
     def test_other_users_read_accounts_and_movements_as_before(self):
         for user in self.others:

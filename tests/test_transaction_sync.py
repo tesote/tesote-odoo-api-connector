@@ -3,6 +3,7 @@
 
 """Test how the pages of transactions are read. tests/real_odoo stores them."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -27,15 +28,21 @@ def backend():
 
 @pytest.fixture
 def account():
-    return SimpleNamespace(name="Account", tesote_id="acc-1", sync_cursor=False, sync_date=False)
+    return new_account("Account", "acc-1")
 
 
-def sync(backend, answers, *accounts):
+def new_account(name, tesote_id, cursor=False):
+    return SimpleNamespace(
+        name=name, tesote_id=tesote_id, sync_cursor=cursor, sync_date=False, page_to_store=False
+    )
+
+
+def sync(backend, answers, *accounts, deadline=None):
     from components.transaction_sync import TransactionSync
 
     adapter = MagicMock()
     adapter.sync_transactions.side_effect = answers
-    return TransactionSync(backend, adapter).run(accounts), adapter
+    return TransactionSync(backend, adapter, deadline=deadline).run(accounts), adapter
 
 
 def cursors_sent(adapter):
@@ -55,16 +62,43 @@ def test_reads_every_page(backend, account):
 def test_the_page_and_its_cursor_are_committed_together(backend, account):
     committed = []
     backend.env.cr.commit.side_effect = lambda: committed.append(
-        (backend._process_sync_results.call_count, account.sync_cursor)
+        (backend._process_sync_results.call_count, account.sync_cursor, bool(account.page_to_store))
     )
 
     sync(backend, [page(1, "c1", True), page(1, "c2", False)], account)
 
-    assert committed == [(0, False), (1, "c1"), (2, "c2"), (2, "c2")]
+    before, after = [(0, False, False)], [(2, "c2", False)]
+    assert committed == [*before, (0, False, True), (1, "c1", False), (2, "c2", False), *after]
+
+
+@pytest.mark.parametrize("cursor", [False, "now", "synced_without_history"])
+def test_a_page_asked_for_without_a_position_is_kept_until_it_is_stored(backend, account, cursor):
+    account.sync_cursor = cursor
+    backend._process_sync_results.side_effect = [Exception("not stored"), None]
+    first = page(3, "c1", False)
+
+    result, _adapter = sync(backend, [first], account)
+    assert result.failures == ["Account: not stored"]
+    assert json.loads(account.page_to_store) == first
+
+    result, adapter = sync(backend, [], account)
+    adapter.sync_transactions.assert_not_called()
+    assert (account.sync_cursor, account.page_to_store, result.added) == ("c1", False, 3)
+
+
+def test_no_page_is_started_after_the_deadline(backend, account):
+    deadline = SimpleNamespace(passed=False)
+    backend._process_sync_results.side_effect = lambda *args: setattr(deadline, "passed", True)
+
+    result, adapter = sync(backend, [page(1, "c1", True)], account, deadline=deadline)
+
+    assert adapter.sync_transactions.call_count == 1
+    assert (account.sync_cursor, account.sync_date) == ("c1", False)
+    assert (result.failures, len(result.unfinished)) == ([], 1)
 
 
 def test_a_failed_page_is_rolled_back_and_the_next_account_is_synced(backend, account):
-    other = SimpleNamespace(name="Other", tesote_id="acc-2", sync_cursor="x", sync_date=False)
+    other = new_account("Other", "acc-2", cursor="x")
 
     result, _adapter = sync(
         backend, [page(100, "c1", True), Exception("502"), page(3, "y", False)], account, other
@@ -82,7 +116,7 @@ def test_stops_at_the_bound_and_says_so(backend, account):
     result, adapter = sync(backend, [page(1, "c1", True), page(1, "c2", True)], account)
 
     assert adapter.sync_transactions.call_count == 2
-    assert "2 pages" in result.unfinished[0]
+    assert "the next sync continues" in result.unfinished[0]
     assert not account.sync_date
 
 
@@ -93,6 +127,7 @@ def test_more_pages_without_a_new_cursor_is_a_failure(backend, account):
 
     backend._process_sync_results.assert_not_called()
     assert "without a new cursor" in result.failures[0]
+    assert not account.page_to_store
 
 
 def test_an_expired_cursor_is_dropped_and_said(backend, account):

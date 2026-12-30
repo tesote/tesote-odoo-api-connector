@@ -1,4 +1,3 @@
-import time
 from datetime import timedelta
 
 from odoo import fields
@@ -9,21 +8,17 @@ try:
     from ..utils.colored_logger import get_logger
     from .adapter import TesoteAdapter
     from .importer import TesoteAccountImporter
-    from .transaction_sync import TransactionSync
+    from .transaction_sync import Deadline, TransactionSync
 except ImportError:
     from components.adapter import TesoteAdapter
     from components.importer import TesoteAccountImporter
-    from components.transaction_sync import TransactionSync
+    from components.transaction_sync import Deadline, TransactionSync
     from utils.colored_logger import get_logger
 
 _logger = get_logger(__name__, category="webhook")
 
 # An event still in "processing" after this long lost its process
 INTERRUPTED_AFTER = timedelta(hours=1)
-
-# One run of the scheduled action takes no new event after this long. Odoo ends a cron worker
-# after 120 seconds by default
-RUN_SECONDS = 60
 
 
 class WebhookProcessor:
@@ -32,10 +27,14 @@ class WebhookProcessor:
 
     A webhook only says what changed. The account and its transactions are read from the API,
     the same way the import and the sync read them.
+
+    One processor is one run: after its deadline it takes no new event, and the sync of the current
+    one stops at the next page.
     """
 
     def __init__(self, env):
         self.env = env
+        self.deadline = Deadline()
 
     def process_event(self, webhook_event_id):
         """
@@ -59,7 +58,7 @@ class WebhookProcessor:
             if finished:
                 webhook_event.log_processing_complete()
             else:
-                webhook_event.status = "pending"
+                webhook_event.status = "pending"  # not a failure: the pages read so far are saved
             cr.commit()
             return True
 
@@ -114,7 +113,7 @@ class WebhookProcessor:
             _logger.info(f"Account {account_id} is archived, its transactions are not synced")
             return True
 
-        sync = TransactionSync(backend, TesoteAdapter(backend)).run(account)
+        sync = TransactionSync(backend, TesoteAdapter(backend), deadline=self.deadline).run(account)
         if sync.failures:
             raise UserError("\n".join(sync.failures))
         return not sync.unfinished
@@ -151,18 +150,17 @@ class WebhookProcessor:
 
         processed = 0
         failed = 0
-        started = time.monotonic()
 
         for event in due_events:
             if self.process_event(event.id):
                 processed += 1
             else:
                 failed += 1
-            if time.monotonic() - started > RUN_SECONDS:
+            if self.deadline.passed:
                 break
 
         if WebhookEvent.search_count([("status", "=", "pending")], limit=1):
-            WebhookEvent.schedule_processing()
+            WebhookEvent._schedule_processing()
 
         _logger.info(f"Processed {processed} webhook events, {failed} failed")
         return {"processed": processed, "failed": failed}

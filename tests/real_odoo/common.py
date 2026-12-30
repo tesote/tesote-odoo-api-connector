@@ -3,7 +3,11 @@
 
 """What the real-Odoo tests share: a stand-in for Tesote's API, and the records to sync into."""
 
+import importlib.util
+from pathlib import Path
+
 from odoo import api
+from odoo.addons.tesote_connector.components import transaction_sync
 from odoo.addons.tesote_connector.components.adapter import NetworkRetryableError, TesoteAdapter
 
 
@@ -15,6 +19,8 @@ class FakeTesote:
         self.events = {}
         self.sync_calls = []
         self.fail_sync_calls = set()
+        self.lose_sync_answers = set()
+        self.positions = {}
         self.down = False
 
     def add_account(self, tesote_id, currency="USD", **data):
@@ -41,11 +47,11 @@ class FakeTesote:
         )
 
     @staticmethod
-    def movement(tesote_id, number, **values):
+    def movement(tesote_id, number, amount_cents=100, **values):
         return {
             "transaction_id": f"{tesote_id}-{number}",
             "account_id": tesote_id,
-            "amount": 1.0,
+            "amount": amount_cents / 100.0,  # in every currency, also without hundredths
             "iso_currency_code": "USD",
             "date": "2026-01-15",
             "datetime": "2026-01-15T10:30:00-05:00",
@@ -75,9 +81,16 @@ class FakeTesote:
         self.sync_calls.append((tesote_id, cursor))
         if len(self.sync_calls) in self.fail_sync_calls:
             raise NetworkRetryableError("Server error 502")
+        resolved_from = "explicit" if cursor else "beginning"
+        if not cursor and tesote_id in self.positions:
+            # Without a cursor it goes on after its last answer, whether that was stored or not
+            cursor, resolved_from = self.positions[tesote_id], "stored"
         events = self.events.get(tesote_id, [])
         start = int(cursor.removeprefix("cursor-")) if cursor else 0
         page = events[start : start + count]
+        self.positions[tesote_id] = f"cursor-{start + len(page)}"
+        if len(self.sync_calls) in self.lose_sync_answers:
+            raise NetworkRetryableError("Request timeout")
         return {
             **{
                 kind: [movement for of_kind, movement in page if of_kind == kind]
@@ -86,7 +99,7 @@ class FakeTesote:
             "next_cursor": f"cursor-{start + len(page)}",
             "has_more": start + len(page) < len(events),
             "cursor_used": cursor,
-            "cursor_resolved_from": "explicit" if cursor else "beginning",
+            "cursor_resolved_from": resolved_from,
         }
 
 
@@ -106,12 +119,33 @@ class TesoteCase:
     def create_backend(self, **values):
         return self.env["tesote.backend"].create({"api_token": "test-token", **values})
 
+    def pages_take(self, seconds):
+        """From now on every page of movements takes that long, by the clock of the sync."""
+        clock = {"now": 0}
+        answer = self.tesote._sync
+
+        def slow_answer(*args):
+            clock["now"] += seconds
+            return answer(*args)
+
+        self.patch(self.tesote, "_sync", slow_answer)
+        self.patch(transaction_sync, "monotonic", lambda: clock["now"])
+
     def import_accounts(self, backend):
         """What the "Import Accounts" button does in its thread. Returns the log it wrote."""
         self.env.flush_all()
         backend._import_accounts_background(backend.id)
         self.env.invalidate_all()
         return self.last_log(backend)
+
+    def run_upgrade_script(self, version, name):
+        self.env.flush_all()
+        script = Path(__file__).parents[2] / "migrations" / version / name
+        spec = importlib.util.spec_from_file_location("upgrade_script", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate(self.env.cr, "18.0.1.0.0")
+        self.env.invalidate_all()
 
     def last_log(self, backend):
         return self.env["tesote.sync.log"].search(

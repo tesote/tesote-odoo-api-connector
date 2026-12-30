@@ -25,7 +25,9 @@ class TestWebhookEvents(TesoteCase, HttpCase):
         )
         self.tesote.add_account("acc-1", currency="USD", balance_cents="12550")
 
-    def deliver(self, event, data, event_id="evt-1", secret="test-secret"):
+    def deliver(
+        self, event, data, event_id="evt-1", secret="test-secret", sent_ago=0, headers=None
+    ):
         body = json.dumps(
             {
                 "id": event_id,
@@ -34,7 +36,7 @@ class TestWebhookEvents(TesoteCase, HttpCase):
                 "data": data,
             }
         )
-        timestamp = str(int(time.time()))
+        timestamp = str(int(time.time()) - sent_ago)
         signature = hmac.new(
             secret.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256
         ).hexdigest()
@@ -48,6 +50,7 @@ class TestWebhookEvents(TesoteCase, HttpCase):
                 "X-Tesote-Webhook-Timestamp": timestamp,
                 "X-Tesote-Webhook-Id": event_id,
                 "X-Tesote-Webhook-Event": event,
+                **(headers or {}),
             },
         )
         self.env.invalidate_all()
@@ -121,6 +124,47 @@ class TestWebhookEvents(TesoteCase, HttpCase):
         self.run_scheduled_action()
         self.assertEqual(self.event().status, "completed")
         self.assertEqual(self.account().transaction_count, 250)
+
+    def test_a_sync_stops_in_time_and_the_next_run_goes_on_from_the_saved_page(self):
+        self.tesote.add_movements("acc-1", 450)
+        self.import_accounts(self.backend)
+        self.deliver("sync.updates_available", {"id": "acc-1"})
+        self.pages_take(40)
+
+        for stored, status in ((200, "pending"), (400, "pending"), (450, "completed")):
+            self.run_scheduled_action()
+
+            self.assertRecordValues(
+                self.event(), [{"status": status, "retry_count": 0, "error_message": False}]
+            )
+            self.assertEqual(self.account().transaction_count, stored)
+
+        self.assertEqual(
+            [cursor for _account, cursor in self.tesote.sync_calls],
+            [None, "cursor-100", "cursor-200", "cursor-300", "cursor-400"],
+            "no page is read twice or left out",
+        )
+
+    def test_the_time_is_shared_by_the_events_of_a_run(self):
+        self.tesote.add_account("acc-2")
+        self.tesote.add_movements("acc-1", 100)
+        self.tesote.add_movements("acc-2", 300)
+        self.import_accounts(self.backend)
+        for number in (1, 2):
+            self.deliver(
+                "sync.updates_available", {"id": f"acc-{number}"}, event_id=f"evt-{number}"
+            )
+        self.pages_take(40)
+
+        self.run_scheduled_action()
+
+        self.assertEqual(self.event("evt-1").status, "completed")
+        self.assertRecordValues(self.event("evt-2"), [{"status": "pending", "retry_count": 0}])
+        self.assertEqual(len(self.tesote.sync_calls), 2)
+
+        self.run_scheduled_action()
+        self.assertEqual(self.event("evt-2").status, "completed")
+        self.assertEqual(self.account("acc-2").transaction_count, 300)
 
     def test_a_failed_event_is_tried_again(self):
         self.tesote.down = True
@@ -209,6 +253,23 @@ class TestWebhookEvents(TesoteCase, HttpCase):
         self.assertEqual(response.status_code, 401, "Tesote shows a refused webhook only then")
         self.assertFalse(self.event())
         self.assertEqual(self.config.failed_signature_count, 1)
+
+    def test_only_what_tesote_just_signed_is_taken(self):
+        refused = {
+            "sent long ago": {"sent_ago": 600},
+            "from the future": {"sent_ago": -600},
+            "another id": {"headers": {"X-Tesote-Webhook-Id": "evt-2"}},
+            "another event": {"headers": {"X-Tesote-Webhook-Event": "sync.updates_available"}},
+        }
+        for reason, how in refused.items():
+            with self.subTest(reason):
+                response = self.deliver("accounts.created", {"id": "acc-1"}, **how)
+
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertFalse(self.env["tesote.webhook.event"].search([]))
+
+        self.deliver("accounts.created", {"id": "acc-1"}, sent_ago=60)
+        self.assertTrue(self.event())
 
     def test_a_webhook_that_is_switched_off_is_not_answered_as_delivered(self):
         self.config.enabled = False

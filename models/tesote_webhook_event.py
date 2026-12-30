@@ -138,7 +138,7 @@ class TesoteWebhookEvent(models.Model):
         return fields.Datetime.now() + delay
 
     @api.model
-    def schedule_processing(self):
+    def _schedule_processing(self):
         """Run the scheduled action that processes the events now, without waiting for its time."""
         cron = self.env.ref(
             "tesote_connector.ir_cron_webhook_process_events", raise_if_not_found=False
@@ -347,6 +347,7 @@ class TesoteWebhookEvent(models.Model):
     def process_webhook(self):
         """Process the webhook event now. Returns whether it succeeded."""
         self.ensure_one()
+        self.check_access("write")  # the processing runs as superuser
         from ..components.webhook_processor import WebhookProcessor
 
         return WebhookProcessor(self.env).process_event(self.id)

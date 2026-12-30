@@ -309,6 +309,7 @@ class TesoteBackend(models.Model):
             UserError: If connection fails
         """
         self.ensure_one()
+        self.check_access("write")
 
         # Create sync log
         SyncLog = self.env["tesote.sync.log"]
@@ -419,6 +420,7 @@ class TesoteBackend(models.Model):
     def import_accounts(self):
         """Import accounts from Tesote - runs in background."""
         self.ensure_one()
+        self.check_access("write")
 
         # Start background import
         threading.Thread(
@@ -457,6 +459,8 @@ class TesoteBackend(models.Model):
             new_cr.commit()
 
             try:
+                from odoo.service.model import retrying
+
                 try:
                     from ..components.adapter import TesoteAdapter
                     from ..components.importer import TesoteAccountBatchImporter
@@ -484,29 +488,29 @@ class TesoteBackend(models.Model):
                 without_entry = []
                 if backend.suspense_account_id:
                     mapped_accounts = backend.account_ids.filtered(lambda a: a.odoo_account_id)
-                    for account in mapped_accounts:
+                    # Whatever company the person works in at the moment
+                    for account in mapped_accounts.with_company(backend.company_id):
                         obstacle = account._balance_entry_obstacle()
                         if obstacle:
                             without_entry.append(f"{account.name}: {obstacle}")
                             continue
                         try:
-                            with new_cr.savepoint():
-                                if account.sync_balance_to_odoo():
-                                    balance_adjustments += 1
+                            # Commits each entry, and tries again what another import disturbed
+                            if retrying(account.sync_balance_to_odoo, account.env):
+                                balance_adjustments += 1
                         except Exception as e:
+                            new_cr.rollback()
                             _logger.warning(f"Balance sync failed for {account.name}: {e}")
                             without_entry.append(f"{account.name}: {e}")
 
-                details = f"Background import completed: {count} accounts imported"
+                details = new_env._("%s accounts imported", count)
                 if balance_adjustments:
-                    details += f", {balance_adjustments} balance adjustments created"
+                    details += "\n" + new_env._("%s balance entries posted", balance_adjustments)
 
                 result = {"records_added": count, "api_calls": 1}
                 if without_entry:
-                    log.set_warning(
-                        "\n".join([details, "No balance entry was posted for:", *without_entry]),
-                        **result,
-                    )
+                    heading = new_env._("No balance entry was posted for:")
+                    log.set_warning("\n".join([details, heading, *without_entry]), **result)
                 else:
                     log.set_success(details=details, **result)
 
@@ -527,6 +531,7 @@ class TesoteBackend(models.Model):
     def sync_all_transactions(self):
         """Sync transactions for all accounts - runs in background."""
         self.ensure_one()
+        self.check_access("write")
 
         if not self.account_ids:
             raise UserError(_("No accounts to sync. Please import accounts first."))
@@ -617,7 +622,7 @@ class TesoteBackend(models.Model):
                 _logger.error(f"Scheduled full sync failed for {backend.name}: {str(e)}")
                 raise
 
-    def _sync_accounts(self, accounts, log, accounts_imported=0):
+    def _sync_accounts(self, accounts, log, accounts_imported=0, deadline=None):
         """
         Sync the transactions of some accounts and write how it went in the log.
 
@@ -627,6 +632,7 @@ class TesoteBackend(models.Model):
             accounts: tesote.account records
             log: tesote.sync.log record of this run
             accounts_imported: Accounts that the same run imported before
+            deadline: Deadline of the run, if Odoo limits its time
 
         Returns:
             The TransactionSync that ran
@@ -634,16 +640,22 @@ class TesoteBackend(models.Model):
         from ..components.adapter import TesoteAdapter
         from ..components.transaction_sync import TransactionSync
 
-        sync = TransactionSync(self, TesoteAdapter(self), log).run(accounts)
+        sync = TransactionSync(self, TesoteAdapter(self), log, deadline).run(accounts)
 
         self.last_transaction_sync_date = fields.Datetime.now()
 
-        details = (
-            f"{len(accounts)} accounts synced: {sync.added} transactions added, "
-            f"{sync.modified} modified, {sync.removed} removed"
-        )
+        details = [
+            _(
+                "%(accounts)d accounts synced: %(added)d transactions added, "
+                "%(modified)d modified, %(removed)d removed",
+                accounts=len(accounts),
+                added=sync.added,
+                modified=sync.modified,
+                removed=sync.removed,
+            )
+        ]
         if accounts_imported:
-            details = f"{accounts_imported} accounts imported. {details}"
+            details.insert(0, _("%s accounts imported", accounts_imported))
         result = {
             "records_added": accounts_imported + sync.added,
             "records_modified": sync.modified,
@@ -651,9 +663,10 @@ class TesoteBackend(models.Model):
             "api_calls": sync.api_calls + bool(accounts_imported),
         }
         if sync.remarks:
-            log.set_warning("\n".join([details, "Not complete:", *sync.remarks]), **result)
+            details += [_("Not complete:"), *sync.remarks]
+            log.set_warning("\n".join(details), **result)
         else:
-            log.set_success(details=details, **result)
+            log.set_success(details="\n".join(details), **result)
 
         if sync.unfinished:
             cron = self._transaction_sync_cron()
@@ -697,13 +710,16 @@ class TesoteBackend(models.Model):
             account_ids: List of tesote.account IDs to sync
         """
         self.ensure_one()
+        self.check_access("write")
+
+        from ..components.transaction_sync import Deadline
 
         accounts = self.env["tesote.account"].browse(account_ids or self.account_ids.ids)
         log = self.env["tesote.sync.log"].create_log(
             self, "manual_sync", account_id=accounts.id if len(accounts) == 1 else False
         )
 
-        sync = self._sync_accounts(accounts, log)
+        sync = self._sync_accounts(accounts, log, deadline=Deadline())
         self.env.cr.commit()  # the log stays when the failures are raised
 
         if sync.failures:

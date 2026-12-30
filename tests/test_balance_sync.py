@@ -63,6 +63,8 @@ class TestSyncBalanceToOdoo:
 
         account = Mock(spec=TesoteAccount)
         account.ensure_one = Mock()
+        account.id = 1
+        account.with_company = Mock(return_value=account)
         account.name = "Test Account"
         account.tesote_id = "acc_123"
         account.balance = 1000.0
@@ -241,7 +243,7 @@ class TestGetOdooAccountBalance:
         move_line_model = MagicMock()
         move_line_model._read_group = Mock(return_value=[(answer,)])
         account.env = MagicMock()
-        account.env.__getitem__ = Mock(return_value=move_line_model)
+        account.env.__getitem__.return_value.sudo.return_value = move_line_model
 
         assert TesoteAccount._get_odoo_account_balance(account) == expected
 

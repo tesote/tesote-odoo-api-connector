@@ -65,7 +65,8 @@ class TesoteAccount(models.Model):
 
     account_data = fields.Text(string="Account Data", help="Additional account data in JSON format")
 
-    balance = fields.Float(string="Balance", digits="Account", help="Current account balance")
+    # With the decimals of the currency, two or not
+    balance = fields.Monetary(string="Balance", help="Current account balance")
 
     balance_received = fields.Boolean(
         string="Balance Received",
@@ -93,6 +94,12 @@ class TesoteAccount(models.Model):
     transaction_ids = fields.One2many("tesote.transaction", "account_id", string="Transactions")
 
     sync_cursor = fields.Char(string="Sync Cursor", help="Cursor for incremental transaction sync")
+
+    page_to_store = fields.Text(
+        string="Page To Store",
+        readonly=True,
+        help="Transactions that Tesote sent and that could not be stored yet",
+    )
 
     sync_date = fields.Datetime(string="Last Sync", help="Last successful transaction sync date")
 
@@ -188,6 +195,9 @@ class TesoteAccount(models.Model):
             account.move record if adjustment was created, False otherwise
         """
         self.ensure_one()
+        self.check_access("write")
+        # Whatever company the person works in at the moment
+        self = self.with_company(self.backend_id.company_id)
 
         # Check if account is mapped to Odoo
         if not self.odoo_account_id:
@@ -205,6 +215,12 @@ class TesoteAccount(models.Model):
         if obstacle:
             _logger.warning(f"No balance entry for {self.name}: {obstacle}")
             return False
+
+        # Two imports at the same time would both find the difference and post it twice. This makes
+        # the second one wait for the first, and then fail: Odoo rolls back and tries it again
+        self.env.cr.execute(
+            "UPDATE tesote_account SET write_date = write_date WHERE id = %s", (self.id,)
+        )
 
         # Both balances and the difference are in the Odoo account's currency
         currency = self._get_odoo_account_currency()
@@ -246,11 +262,21 @@ class TesoteAccount(models.Model):
                 odoo=currency.name,
             )
 
-        today = fields.Date.today()
-        if not currency._tesote_has_rate(self.backend_id.company_id, today):
-            return currency._tesote_no_rate_message(today)
+        others = self.search(
+            [
+                ("odoo_account_id", "=", self.odoo_account_id.id),
+                ("currency_id", "=", self.currency_id.id),
+                ("id", "!=", self.id),
+            ]
+        )
+        if others:
+            return _(
+                "The Odoo account is linked to %s too. Link each one to an Odoo account of its own",
+                ", ".join(others.mapped("name")),
+            )
 
-        return False
+        today = fields.Date.context_today(self)
+        return currency._tesote_rate_obstacle(self.backend_id.company_id, today)
 
     def _get_odoo_account_balance(self):
         """
@@ -279,8 +305,10 @@ class TesoteAccount(models.Model):
             domain.append(("currency_id", "=", currency.id))
             total = "amount_currency:sum"
 
+        # sudo: every line counts, also those of a branch that the person does not see.
         # Not read_group: Odoo leaves the amount in currency out of its answer
-        [(balance,)] = self.env["account.move.line"]._read_group(domain, aggregates=[total])
+        MoveLine = self.env["account.move.line"].sudo()
+        [(balance,)] = MoveLine._read_group(domain, aggregates=[total])
         return balance or 0.0
 
     def _create_balance_adjustment(self, amount):
@@ -301,7 +329,7 @@ class TesoteAccount(models.Model):
 
         # Prepare move values
         company = self.backend_id.company_id
-        today = fields.Date.today()
+        today = fields.Date.context_today(self)  # a day later in UTC, in the evening of America
         move_vals = {
             "journal_id": journal.id,
             "date": today,

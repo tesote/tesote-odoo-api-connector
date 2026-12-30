@@ -61,33 +61,43 @@ class ResCurrency(models.Model):
             UserError: If the currency has no rate on that date or before
         """
         self.ensure_one()
-        if not self._tesote_has_rate(company, date):
-            raise UserError(self._tesote_no_rate_message(date))
+        obstacle = self._tesote_rate_obstacle(company, date)
+        if obstacle:
+            raise UserError(obstacle)
         return self._convert(amount, company.currency_id, company, date)
 
-    def _tesote_has_rate(self, company, date):
-        """Whether Odoo knows a rate for the company on that date or before."""
-        if self == company.currency_id:
-            return True
-        return bool(
-            self.env["res.currency.rate"]
-            .sudo()
-            .search_count(
-                [
-                    ("currency_id", "=", self.id),
-                    ("company_id", "in", (False, company.root_id.id)),
-                    ("name", "<=", date),
-                ],
-                limit=1,
-            )
-        )
+    def _tesote_rate_obstacle(self, company, date):
+        """
+        Why Odoo has no rate to the company's currency on a date, or False when it has one.
 
-    def _tesote_no_rate_message(self, date):
-        return _(
-            "Odoo has no exchange rate for %(currency)s on %(date)s or before",
-            currency=self.name,
-            date=date,
-        )
+        Odoo converts with the rates of both currencies, so both need one on that date or before.
+        Only the company's currency may have none at all: it counts as 1.
+        """
+        self.ensure_one()
+        if self == company.currency_id:
+            return False
+
+        for currency in self + company.currency_id:
+            oldest_rate = (
+                self.env["res.currency.rate"]
+                .sudo()
+                .search(
+                    [
+                        ("currency_id", "=", currency.id),
+                        ("company_id", "in", (False, company.root_id.id)),
+                    ],
+                    order="name",
+                    limit=1,
+                )
+            )
+            has_rate = oldest_rate.name <= date if oldest_rate else currency != self
+            if not has_rate:
+                return _(
+                    "Odoo has no exchange rate for %(currency)s on %(date)s or before",
+                    currency=currency.name,
+                    date=date,
+                )
+        return False
 
     def action_activate_for_invoicing(self):
         """

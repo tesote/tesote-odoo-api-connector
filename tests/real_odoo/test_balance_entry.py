@@ -3,10 +3,9 @@
 
 """The entry that brings an Odoo account to the balance Tesote reports."""
 
-import importlib.util
 from datetime import timedelta
-from pathlib import Path
 
+from freezegun import freeze_time
 from odoo import Command, fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.exceptions import UserError
@@ -41,7 +40,7 @@ class TestBalanceEntry(TesoteCase, AccountTestInvoicingCommon):
         """Post `debit` of the company's currency (negative: a credit) on `account`."""
         company = company or self.company
         journal = self.env["account.journal"].search(
-            [("type", "=", "general"), ("company_id", "=", company.id)], limit=1
+            [("type", "=", "general"), ("company_id", "parent_of", company.id)], limit=1
         )
         counterpart = self.env["account.account"].search(
             [
@@ -56,6 +55,7 @@ class TestBalanceEntry(TesoteCase, AccountTestInvoicingCommon):
         move = self.env["account.move"].create(
             {
                 "journal_id": journal.id,
+                "company_id": company.id,
                 "line_ids": [
                     Command.create(line),
                     Command.create({"account_id": counterpart.id, "balance": -debit}),
@@ -173,6 +173,31 @@ class TestBalanceEntry(TesoteCase, AccountTestInvoicingCommon):
                 self.assertEqual(log.status, "warning")
                 self.assertIn("no exchange rate for VES", log.details)
 
+    def test_the_company_currency_needs_a_rate_too_once_it_has_any(self):
+        bank = self.create_account("101914", currency_id=self.ves.id)
+        self.tesote.add_account("acc-1", currency="VES", balance_cents="18000000")
+        self.map_account(bank)
+        rate = self.env["res.currency.rate"].create(
+            {
+                "currency_id": self.usd.id,
+                "company_id": self.company.id,
+                "name": self.today + timedelta(days=5),
+                "rate": 2.0,
+            }
+        )
+
+        log = self.import_accounts(self.backend)
+
+        self.assertFalse(self.entries())
+        self.assertIn("no exchange rate for USD", log.details)
+        with self.assertRaisesRegex(UserError, "no exchange rate for USD"):
+            self.movement(30_000.0, self.ves, 1).create_journal_entry()
+
+        rate.name = self.today
+        self.import_accounts(self.backend)
+
+        self.assertEqual(self.balance_of(bank), (1_200.0, 180_000.0))
+
     def test_an_account_in_another_currency_than_tesotes_gets_no_entry(self):
         bank = self.create_account("101907")
         self.tesote.add_account("acc-1", currency="VES", balance_cents="18000000")
@@ -209,6 +234,66 @@ class TestBalanceEntry(TesoteCase, AccountTestInvoicingCommon):
 
         self.assertFalse(self.entries())
 
+        # Pressed by somebody who works in the other company at that moment
+        self.backend = self.backend.with_context(allowed_company_ids=other.ids)
+        log = self.import_accounts(self.backend)
+
+        self.assertFalse(self.entries(), log.details)
+        self.assertEqual(log.status, "success", log.details)
+
+    def test_the_lines_of_a_branch_count_for_whoever_starts_the_import(self):
+        branch = self.env["res.company"].create({"name": "Branch", "parent_id": self.company.id})
+        self.env.user.company_ids |= branch
+        bank = self.create_account("101916")
+        self.book(bank, 40.0)
+        self.book(bank, 60.0, company=branch)
+        self.tesote.add_account("acc-1", balance_cents="10000")
+        self.map_account(bank)
+        self.backend.account_ids._get_adjustment_journal()
+
+        for companies in (self.company, branch):
+            with self.subTest(chosen_company=companies.name):
+                self.backend = self.backend.with_context(allowed_company_ids=companies.ids)
+
+                log = self.import_accounts(self.backend)
+
+                self.assertFalse(self.entries(), log.details)
+                self.assertEqual(log.status, "success", log.details)
+
+    def test_two_accounts_linked_to_one_odoo_account_get_no_entry(self):
+        bank = self.create_account("101917")
+        self.tesote.add_account("acc-1", balance_cents="10000")
+        self.tesote.add_account("acc-2", balance_cents="5000")
+        self.map_account(bank)
+        second = self.map_account(bank, tesote_id="acc-2")
+
+        log = self.import_accounts(self.backend)
+
+        self.assertFalse(self.entries() + self.entries("acc-2"))
+        self.assertEqual(log.status, "warning")
+        self.assertIn("Bank account acc-2", log.details)
+
+        self.tesote.add_account("acc-2", currency="VES", balance_cents="5000")
+        log = self.import_accounts(self.backend)
+        self.assertEqual(self.balance_of(bank)[0], 100.0, "another currency posts nothing there")
+        self.book(bank, -100.0)
+
+        self.tesote.add_account("acc-2", balance_cents="5000")
+        second.active = False  # closed: the other one alone is the balance
+        self.import_accounts(self.backend)
+        self.assertEqual(self.balance_of(bank)[0], 100.0)
+
+    def test_the_entry_has_the_date_of_the_person_who_starts_it(self):
+        bank = self.create_account("101918")
+        self.tesote.add_account("acc-1", balance_cents="10000")
+        self.map_account(bank)
+        self.backend = self.backend.with_context(tz="America/Caracas")
+
+        with freeze_time("2026-01-01 01:30:00"):  # still New Year's Eve there
+            self.import_accounts(self.backend)
+
+        self.assertEqual(self.entries().date, fields.Date.to_date("2025-12-31"))
+
     def test_a_currency_without_cents_is_read_in_whole_units(self):
         clp = self.setup_other_currency("CLP", rates=[(self.today, 1000.0)])
         bank = self.create_account("101909", currency_id=clp.id)
@@ -218,6 +303,19 @@ class TestBalanceEntry(TesoteCase, AccountTestInvoicingCommon):
         self.import_accounts(self.backend)
 
         self.assertEqual(self.balance_of(bank), (250.0, 250_000.0))
+
+    def test_a_balance_with_three_decimals_keeps_them(self):
+        kwd = self.setup_other_currency("KWD", rates=[(self.today, 0.5)])
+        bank = self.create_account("101915", currency_id=kwd.id)
+        self.tesote.add_account("acc-1", currency="KWD", balance_cents="1501")
+        account = self.map_account(bank)
+        self.assertEqual(account.balance, 1.501)
+
+        self.tesote.add_account("acc-1", currency="KWD", balance_cents="2503")
+        self.import_accounts(self.backend)
+
+        self.assertEqual(account.balance, 2.503)
+        self.assertEqual(self.balance_of(bank)[1], 2.503)
 
     def test_an_entry_odoo_refuses_leaves_nothing_behind_and_the_others_are_posted(self):
         eur = self.setup_other_currency("EUR", rates=[(self.today, 2.0)])
@@ -291,16 +389,7 @@ class TestBalanceEntry(TesoteCase, AccountTestInvoicingCommon):
         self.import_accounts(self.backend)
         self.env.cr.execute("UPDATE tesote_account SET balance_received = NULL")
 
-        script = (
-            Path(__file__)
-            .parents[2]
-            .joinpath("migrations", "18.0.1.1.0", "post-mark_received_balances.py")
-        )
-        spec = importlib.util.spec_from_file_location("mark_received_balances", script)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.migrate(self.env.cr, "18.0.1.0.0")
-        self.env.invalidate_all()
+        self.run_upgrade_script("18.0.1.1.0", "post-mark_received_balances.py")
 
         received = self.backend.account_ids.filtered("balance_received")
         self.assertEqual(sorted(received.mapped("tesote_id")), ["number", "overdrawn", "real-zero"])

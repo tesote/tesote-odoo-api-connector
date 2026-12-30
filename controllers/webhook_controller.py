@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime, timezone
 
 from odoo import http
@@ -8,8 +9,10 @@ from werkzeug.wrappers import Response
 
 # Handle both package and direct imports for testing
 try:
+    from ..services import AuthenticationService
     from ..utils.colored_logger import get_logger
 except ImportError:
+    from services import AuthenticationService
     from utils.colored_logger import get_logger
 
 _logger = get_logger(__name__, category="webhook")
@@ -76,11 +79,14 @@ class TesoteWebhookController(http.Controller):
                 request.env.cr.commit()  # keeps the count of failed signatures: an error rolls back
                 _refuse(401, "Invalid signature")
 
-            # Check idempotency (Task 4.2). An event that failed has its own retries
-            WebhookEvent = request.env["tesote.webhook.event"].sudo()
-            if WebhookEvent.check_idempotency(event_id):
-                _logger.info(f"Duplicate webhook {event_id} - already received")
-                return {"status": "success", "message": "Already received"}
+            # Tesote signs the time of each attempt, so also a repeated one is recent
+            if abs(time.time() - int(timestamp)) > AuthenticationService.TIMESTAMP_TOLERANCE:
+                _logger.error(
+                    f"Webhook {event_id} refused: its time is not the time of this server"
+                )
+                _refuse(
+                    401, "The clock of this server is more than 5 minutes off the webhook's time"
+                )
 
             # Parse payload
             try:
@@ -88,10 +94,21 @@ class TesoteWebhookController(http.Controller):
                     payload_str = raw_body.decode("utf-8")
                 else:
                     payload_str = raw_body
-                json.loads(payload_str)
+                payload = json.loads(payload_str)
             except (json.JSONDecodeError, UnicodeDecodeError) as e:
                 _logger.error(f"Failed to parse webhook payload: {e}")
                 _refuse(400, "Invalid payload")
+
+            # The signature covers the body, which repeats both headers
+            if (payload.get("id"), payload.get("event")) != (event_id, event_type):
+                _logger.error(f"Webhook {event_id} refused: its headers do not match its body")
+                _refuse(400, "The headers do not match the body")
+
+            # Check idempotency (Task 4.2). An event that failed has its own retries
+            WebhookEvent = request.env["tesote.webhook.event"].sudo()
+            if WebhookEvent.check_idempotency(event_id):
+                _logger.info(f"Duplicate webhook {event_id} - already received")
+                return {"status": "success", "message": "Already received"}
 
             # Check if event type is subscribed
             active_events = webhook_config.get_active_events()
@@ -125,7 +142,7 @@ class TesoteWebhookController(http.Controller):
             webhook_config.update_webhook_stats()
 
             # The scheduled action processes it, after this request committed it
-            WebhookEvent.schedule_processing()
+            WebhookEvent._schedule_processing()
 
             # Calculate response time
             response_time = (datetime.now() - start_time).total_seconds()

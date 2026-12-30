@@ -14,5 +14,7 @@ if isinstance(sys.modules.get("odoo"), ModuleType):
         test_access,
         test_balance_entry,
         test_transaction_sync,
+        test_translations,
+        test_two_imports,
         test_webhook_events,
     )

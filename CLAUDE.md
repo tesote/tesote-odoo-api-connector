@@ -190,8 +190,8 @@ This allows running tests in any Python environment without Odoo installation.
 4. **Cursor Management** - Sync only through `TransactionSync`: it commits each page with its cursor
 5. **Singleton Backend** - Only one backend configuration allowed
 6. **Date Handling** - Convert ISO dates with timezone to Odoo format
-7. **Webhook Security** - Always verify HMAC-SHA256 signatures and check idempotency
-8. **Money** - An amount has a currency. Convert only with `res.currency._tesote_convert`, which refuses when Odoo has no rate
+7. **Webhook Security** - Always verify HMAC-SHA256 signatures and check idempotency. A public method that uses `sudo()` or starts a sync calls `check_access("write")` first
+8. **Money** - An amount has a currency. Read it with `amount_from_tesote` or `balance_from_tesote` (`components/mapper.py`), store it in a `Monetary` field, and convert only with `res.currency._tesote_convert`, which refuses when Odoo has no rate
 9. **File Size Limit** - Keep files under 500 LOC when possible. If a file exceeds 500 lines, split into smaller modules using OOP principles. Only exceed this limit when splitting would create unnecessary complexity.
 
 ## Internationalization (i18n)
@@ -218,5 +218,5 @@ The module supports multiple languages with complete translations:
 ### Adding New Translations
 1. All user-facing strings in Python use `_()` function
 2. XML view strings use `string` attribute (auto-translatable)
-3. Update `.po` files when adding new strings
+3. Update `.po` files when adding new strings. Odoo 18 skips an entry in another format: a text of the Python code needs the comment `#. odoo-python`, a text of a view the reference `model_terms:ir.ui.view,arch_db:`
 4. Test in target language via user preferences

@@ -30,7 +30,11 @@ sys.modules["werkzeug.wrappers"] = MagicMock()
 class MockModel:
     """Mock Odoo Model class."""
 
-    pass
+    def check_access(self, operation):
+        """Everybody may do everything here. tests/real_odoo tests who may do what."""
+
+    def with_company(self, company):
+        return self
 
 
 class MockFields:
@@ -40,6 +44,7 @@ class MockFields:
     Text = MagicMock()
     Integer = MagicMock()
     Float = MagicMock()
+    Monetary = MagicMock()
     Boolean = MagicMock()
     Date = MagicMock()
     Datetime = MagicMock()
@@ -104,10 +109,10 @@ sys.modules["odoo"].http = MockHttp()
 
 
 # Mock the translation function
-def mock_translate(text, **kwargs):
-    """Mock translation function with keyword argument support."""
-    if kwargs:
-        return text % kwargs
+def mock_translate(text, *args, **kwargs):
+    """Mock translation function: like Odoo's it fills in either kind of arguments."""
+    if args or kwargs:
+        return text % (args or kwargs)
     return text
 
 
