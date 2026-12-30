@@ -37,12 +37,12 @@ def new_account(name, tesote_id, cursor=False):
     )
 
 
-def sync(backend, answers, *accounts, deadline=None):
+def sync(backend, answers, *accounts, **options):
     from components.transaction_sync import TransactionSync
 
     adapter = MagicMock()
     adapter.sync_transactions.side_effect = answers
-    return TransactionSync(backend, adapter, deadline=deadline).run(accounts), adapter
+    return TransactionSync(backend, adapter, **options).run(accounts), adapter
 
 
 def cursors_sent(adapter):
@@ -142,6 +142,24 @@ def test_an_expired_cursor_is_dropped_and_said(backend, account):
     assert cursors_sent(adapter) == ["old", WITHOUT_HISTORY]
     assert account.sync_cursor == "c1"
     assert "older than" in result.notices[0]
+
+
+@pytest.mark.parametrize("cursor", [False, "old"])
+def test_a_notice_is_committed_with_the_position_it_is_about(backend, account, cursor):
+    account.sync_cursor = cursor
+    answers = [page(1, "c1", True) | {"cursor_resolved_from": "stored"}, page(1, "c2", False)]
+    if cursor:
+        answers.insert(0, UserError("HISTORY_SYNC_FORBIDDEN:SKIP"))
+    log, kept, committed = MagicMock(), [], []
+    log.update_progress.side_effect = lambda details, api_calls: kept.append(details)
+    backend.env.cr.commit.side_effect = lambda: committed.append((account.sync_cursor, kept[-1]))
+
+    result, _adapter = sync(backend, answers, account, log=log)
+
+    assert len(result.notices) == len(answers) - 1
+    for position, details in committed:
+        assert ("older than" in details) == (bool(cursor) and position != cursor)
+        assert ("new API token" in details) == (position in ("c1", "c2"))
 
 
 def test_an_account_without_history_waits_for_the_next_sync(backend, account):

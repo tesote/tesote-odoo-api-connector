@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright 2024 tesote.com
+     License LGPL-3.0 or later (http://www.gnu.org/licenses/lgpl.html) -->
+<!-- Every record has a company, so none is without one here. What an import, a sync or a webhook
+     does for all companies runs as superuser, which has no rules -->
+<odoo>
+    <record id="tesote_backend_company_rule" model="ir.rule">
+        <field name="name">Tesote settings: multi-company</field>
+        <field name="model_id" ref="model_tesote_backend"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="tesote_account_company_rule" model="ir.rule">
+        <field name="name">Tesote accounts: multi-company</field>
+        <field name="model_id" ref="model_tesote_account"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="tesote_transaction_company_rule" model="ir.rule">
+        <field name="name">Tesote transactions: multi-company</field>
+        <field name="model_id" ref="model_tesote_transaction"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="tesote_sync_log_company_rule" model="ir.rule">
+        <field name="name">Tesote sync logs: multi-company</field>
+        <field name="model_id" ref="model_tesote_sync_log"/>
+        <!-- A log about an account is for the company of the account -->
+        <field name="domain_force">[
+            ('company_id', 'in', company_ids),
+            '|', ('account_id', '=', False), ('account_id.company_id', 'in', company_ids),
+        ]</field>
+    </record>
+
+    <record id="tesote_webhook_config_company_rule" model="ir.rule">
+        <field name="name">Tesote webhook settings: multi-company</field>
+        <field name="model_id" ref="model_tesote_webhook_config"/>
+        <field name="domain_force">[('backend_id.company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="tesote_webhook_event_company_rule" model="ir.rule">
+        <field name="name">Tesote webhook events: multi-company</field>
+        <field name="model_id" ref="model_tesote_webhook_event"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="tesote_webhook_monitor_company_rule" model="ir.rule">
+        <field name="name">Tesote webhook figures: multi-company</field>
+        <field name="model_id" ref="model_tesote_webhook_monitor"/>
+        <field name="domain_force">[('backend_id.company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

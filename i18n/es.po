@@ -889,8 +889,66 @@ msgstr "Tesote anunció más páginas sin un cursor nuevo"
 #. odoo-python
 #: code:addons/tesote_connector/models/tesote_account.py:0
 #, python-format
+msgid "Its Odoo account does not belong to %s"
+msgstr "Su cuenta de Odoo no pertenece a %s"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "The suspense account of the API settings does not belong to %(company)s. Add %(company)s to the companies of that Odoo account"
+msgstr "La cuenta puente de la configuración de la API no pertenece a %(company)s. Agrega %(company)s a las compañías de esa cuenta de Odoo"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+msgid "The connection to Tesote belongs to another company. Select all your companies in the company selector and open it again. If that does not show it, ask the accounting manager of that company."
+msgstr "La conexión con Tesote pertenece a otra compañía. Selecciona todas tus compañías en el selector de compañías y ábrela de nuevo. Si no aparece, consulta al responsable de contabilidad de esa compañía."
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_sync_log__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_transaction__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_webhook_event__company_id
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_backend__company_id
+msgid "Company"
+msgstr "Compañía"
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_account__company_id
+msgid "Only this company sees the account and its transactions, and its entries are posted there. A new account starts in the company of the API settings"
+msgstr "Solo esta compañía ve la cuenta y sus transacciones, y sus asientos se publican en ella. Una cuenta nueva empieza en la compañía de la configuración de la API"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
 msgid "The Odoo account is linked to %s too. Link each one to an Odoo account of its own"
 msgstr "La cuenta de Odoo también está vinculada a %s. Vincula cada una a su propia cuenta de Odoo"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_binding.py:0
+msgid "The connection of a record to Tesote is set by the sync only"
+msgstr "Solo la sincronización establece la conexión de un registro con Tesote"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+msgid "Tesote ID must be unique per backend!"
+msgstr "¡El ID de Tesote debe ser único por configuración!"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+msgid "It has balance entries in another company, and its balance would count twice. Reverse them there first"
+msgstr "Tiene asientos de saldo en otra compañía, y su saldo contaría dos veces. Primero reviértelos allí"
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+msgid "an account of another company"
+msgstr "una cuenta de otra compañía"
 
 #. module: tesote_connector
 #: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__page_to_store

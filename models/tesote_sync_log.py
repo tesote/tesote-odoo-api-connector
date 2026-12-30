@@ -70,6 +70,16 @@ class TesoteSyncLog(models.Model):
         help="Specific account if operation was account-specific",
     )
 
+    company_id = fields.Many2one(
+        "res.company",
+        string="Company",
+        compute="_compute_company_id",
+        store=True,
+        readonly=False,
+        index=True,
+        help="Only this company sees the log, which names its accounts",
+    )
+
     records_added = fields.Integer(string="Records Added", default=0)
 
     records_modified = fields.Integer(string="Records Modified", default=0)
@@ -89,6 +99,14 @@ class TesoteSyncLog(models.Model):
     cursor_before = fields.Char(string="Cursor Before", help="Sync cursor value before operation")
 
     cursor_after = fields.Char(string="Cursor After", help="Sync cursor value after operation")
+
+    @api.depends("account_id.company_id", "backend_id")
+    def _compute_company_id(self):
+        """The company of the account, or else the one it was written for, or the settings'."""
+        for log in self:
+            log.company_id = (
+                log.account_id.company_id or log.company_id or log.backend_id.company_id
+            )
 
     @api.depends("start_date", "end_date")
     def _compute_duration(self):
@@ -121,6 +139,16 @@ class TesoteSyncLog(models.Model):
         }
         vals.update(kwargs)
         return self.create(vals)
+
+    def _create_for_company(self, company):
+        """The log of the same run for another company."""
+        self.ensure_one()
+        return self.create_log(
+            self.backend_id,
+            self.operation,
+            company_id=company.id,
+            is_background=self.is_background,
+        )
 
     def set_success(self, **kwargs):
         """Mark log as successful."""

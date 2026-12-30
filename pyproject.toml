@@ -1,6 +1,6 @@
 [project]
 name = "tesote-odoo-connector"
-version = "18.0.1.1.0"
+version = "18.0.1.2.0"
 description = "Odoo 18.0 connector for tesote.com API v2.0.0"
 readme = "README.md"
 requires-python = ">=3.10"

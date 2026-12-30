@@ -26,6 +26,7 @@
                     <group>
                         <group string="Account Information">
                             <field name="backend_id" readonly="1"/>
+                            <field name="company_id" groups="base.group_multi_company" options="{'no_create': True}"/>
                             <field name="bank_name"/>
                             <field name="legal_entity_name"/>
                             <field name="balance" invisible="not balance_received"/>
@@ -65,6 +66,7 @@
                 <field name="name"/>
                 <field name="tesote_id"/>
                 <field name="bank_name"/>
+                <field name="company_id" groups="base.group_multi_company"/>
                 <field name="balance" invisible="not balance_received"/>
                 <field name="balance_received" optional="hide"/>
                 <field name="currency_id"/>

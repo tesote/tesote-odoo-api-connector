@@ -8,8 +8,11 @@ import hmac
 import json
 import time
 from datetime import timedelta
+from unittest.mock import patch
 
 from odoo import fields
+from odoo.addons.tesote_connector.components.adapter import NetworkRetryableError
+from odoo.exceptions import UserError
 from odoo.tests import HttpCase, tagged
 
 from .common import TesoteCase
@@ -209,6 +212,55 @@ class TestWebhookEvents(TesoteCase, HttpCase):
         self.assertEqual(self.account().transaction_count, 250)
         self.assert_notice_kept_once()
 
+    def test_a_notice_is_kept_when_the_page_after_it_fails(self):
+        self.import_accounts(self.backend)
+        self.account().sync_cursor = "expired"
+        self.deliver("sync.updates_available", {"id": "acc-1"})
+
+        def expired_or_down(tesote_id, cursor, count):
+            if cursor == "expired":
+                raise UserError("HISTORY_SYNC_FORBIDDEN:SKIP")
+            raise NetworkRetryableError("Server error 502")
+
+        self.patch(self.tesote, "_sync", expired_or_down)
+
+        self.run_scheduled_action()
+
+        self.assertEqual(self.event().status, "failed")
+        self.assertEqual(self.event().processing_log.count("older than"), 1)
+        log = self.env["tesote.sync.log"].search([("operation", "=", "webhook")])
+        self.assertRecordValues(log, [{"status": "warning", "account_id": self.account().id}])
+        self.assertIn("older than", log.details)
+
+    def test_a_notice_stays_when_the_process_ends_before_the_sync(self):
+        self.tesote.add_movements("acc-1", 250)
+        self.tesote.positions["acc-1"] = "cursor-100"
+        self.deliver("sync.updates_available", {"id": "acc-1"})
+        answer = self.tesote._sync
+
+        def one_answer(*args):
+            if self.tesote.sync_calls:
+                raise SystemExit("Odoo stops")
+            return answer(*args)
+
+        # Not assertRaises: Odoo's rolls back what happened in it
+        with (
+            patch.object(self.tesote, "_sync", one_answer),
+            self.assertRaisesRegex(SystemExit, "Odoo stops"),
+        ):
+            self.run_scheduled_action()
+        self.env.invalidate_all()
+
+        self.assertEqual(self.event().status, "processing")
+        self.assertEqual(self.account().sync_cursor, "cursor-200")
+        self.assert_notice_kept_once()
+
+        self.event().write({"status": "pending"})
+        self.run_scheduled_action()
+        self.assertEqual(self.event().status, "completed")
+        self.assertEqual(self.account().transaction_count, 150)
+        self.assert_notice_kept_once()
+
     def test_a_failed_event_is_tried_again(self):
         self.tesote.down = True
         self.deliver("accounts.created", {"id": "acc-1"})
@@ -342,3 +394,79 @@ class TestWebhookEvents(TesoteCase, HttpCase):
 
         monitor = self.env["tesote.webhook.monitor"].search([])
         self.assertEqual((monitor.backend_id, monitor.total_processed), (self.backend, 1))
+
+    def test_the_figures_count_an_event_once(self):
+        self.tesote.down = True
+        self.deliver("accounts.created", {"id": "acc-1"})
+        self.run_scheduled_action()
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+
+        monitor = self.env["tesote.webhook.monitor"].search([])
+        self.assertRecordValues(
+            monitor, [{"total_received": 1, "total_processed": 0, "total_failed": 1}]
+        )
+
+        self.tesote.down = False
+        self.on_its_own_cursor(self.event(), "action_retry")
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+        self.assertRecordValues(
+            monitor,
+            [
+                {
+                    "total_received": 1,
+                    "total_processed": 1,
+                    "total_failed": 0,
+                    "total_retried": 1,
+                    "success_rate": 100.0,
+                }
+            ],
+        )
+        by_type = json.loads(monitor.metrics_by_type)
+        self.assertEqual(by_type["accounts.created"]["received"], 1)
+
+    def test_an_update_of_the_module_makes_no_hour_be_counted_again(self):
+        """It changes every event, and there may be tens of thousands."""
+        now = fields.Datetime.now()
+        for number in range(3):
+            self.deliver("accounts.created", {"id": "acc-1"}, event_id=f"evt-{number}")
+        self.run_scheduled_action()
+        events = self.env["tesote.webhook.event"].search([]).sorted("event_id")
+        for days, event in enumerate(events):
+            started = now - timedelta(days=days)
+            event.write(
+                {
+                    "received_at": started,
+                    "processing_started_at": started,
+                    "processed_at": started,
+                }
+            )
+        counted = []
+        Monitor = type(self.env["tesote.webhook.monitor"])
+        update_metrics = Monitor.update_metrics
+        self.patch(
+            Monitor,
+            "update_metrics",
+            lambda monitor, event: counted.append(event.event_id) or update_metrics(monitor, event),
+        )
+
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+
+        just_now = now - timedelta(minutes=1)
+        self.assertGreater(min(events.mapped("write_date")), just_now, "all of them changed")
+        self.assertEqual(counted, ["evt-0"])
+
+    def test_the_figures_have_an_event_whose_processing_was_interrupted(self):
+        self.config.retry_max_attempts = 0
+        self.deliver("accounts.created", {"id": "acc-1"})
+        self.event().write(
+            {
+                "status": "processing",
+                "processing_started_at": fields.Datetime.now() - timedelta(hours=3),
+            }
+        )
+
+        self.run_scheduled_action()
+        self.run_scheduled_action("ir_cron_webhook_metrics_update")
+
+        self.assertEqual(self.env["tesote.webhook.monitor"].search([]).total_failed, 1)

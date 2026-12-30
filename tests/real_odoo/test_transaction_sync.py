@@ -12,6 +12,10 @@ from odoo.tests import TransactionCase, tagged
 from .common import TesoteCase
 
 
+class ProcessEnded(BaseException):
+    """No code of the run goes on after it, as when Odoo stops."""
+
+
 @tagged("post_install", "-at_install")
 class TestTransactionSync(TesoteCase, TransactionCase):
     def setUp(self):
@@ -255,6 +259,40 @@ class TestTransactionSync(TesoteCase, TransactionCase):
         self.backend.account_ids.sync_cursor = False
         self.assertEqual(self.scheduled_sync().status, "success")
         self.assertEqual(len(self.stored("acc-1")), 250)
+
+    def test_a_notice_stays_when_the_process_ends_before_the_run(self):
+        account = self.import_from_tesote("acc-1")
+        self.tesote.add_movements("acc-1", 250)
+        answer = self.tesote._sync
+        for notice, cursor in (("new API token", False), ("older than", "expired")):
+            with self.subTest(notice):
+                account.transaction_ids.unlink()
+                account.sync_cursor = cursor
+                self.tesote.positions["acc-1"] = "cursor-100"
+                answers = []
+
+                def one_answer(tesote_id, cursor, count):
+                    if cursor == "expired":
+                        raise UserError("HISTORY_SYNC_FORBIDDEN:SKIP")
+                    if answers:
+                        raise ProcessEnded("Odoo stops")
+                    answers.append(answer(tesote_id, cursor, count))
+                    return answers[0]
+
+                # Not assertRaises: Odoo's rolls back what happened in it, the log too
+                with (
+                    patch.object(self.tesote, "_sync", one_answer),
+                    self.assertRaisesRegex(ProcessEnded, "Odoo stops"),
+                ):
+                    self.scheduled_sync()
+
+                self.assertEqual(account.sync_cursor, "cursor-200")
+                self.assertIn(f"{account.name}: ", self.last_log(self.backend).details)
+                self.assertIn(notice, self.last_log(self.backend).details)
+
+                log = self.scheduled_sync()
+                self.assertEqual(log.status, "success", "the next run does not find it again")
+                self.assertEqual(len(self.stored("acc-1")), 150)
 
     def test_a_person_does_not_wait_longer_than_odoo_lets_a_request_run(self):
         account = self.import_from_tesote("acc-1")

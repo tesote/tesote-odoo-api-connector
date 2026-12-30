@@ -7,6 +7,7 @@ Manages connection configuration and authentication to Tesote API.
 """
 
 import threading
+from collections import defaultdict
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
@@ -26,6 +27,7 @@ class TesoteBackend(models.Model):
     _name = "tesote.backend"
     _description = "Tesote Backend Configuration"
     _rec_name = "name"
+    _check_company_auto = True
 
     # Pages of one account that one sync reads at most. The next sync continues from there.
     _sync_max_pages = 30
@@ -100,6 +102,7 @@ class TesoteBackend(models.Model):
     suspense_account_id = fields.Many2one(
         "account.account",
         string="Suspense Account",
+        check_company=True,
         help="Account used for balance adjustment entries when syncing Tesote balances to Odoo",
         domain="[('account_type', 'in', ['asset_current', 'liability_current'])]",
     )
@@ -181,12 +184,12 @@ class TesoteBackend(models.Model):
         except Exception:
             pass
         # Fallback to hardcoded version
-        return "18.0.1.1.0"
+        return "18.0.1.2.0"
 
     @api.model_create_multi
     def create(self, vals_list):
         """Override create to ensure only one backend exists (batch-compatible)."""
-        existing = self.search([("id", "!=", 0)], limit=1)
+        existing = self.sudo().search([("id", "!=", 0)], limit=1)
         if existing:
             raise UserError(
                 _(
@@ -198,12 +201,24 @@ class TesoteBackend(models.Model):
     @api.constrains("active")
     def _check_single_backend(self):
         """Ensure only one backend configuration exists."""
-        if self.search_count([("id", "!=", 0)]) > 1:
+        if self.sudo().search_count([("id", "!=", 0)]) > 1:
             raise UserError(_("Only one Tesote Backend configuration is allowed."))
 
     def write(self, vals):
-        """Override write to handle auto sync settings."""
+        """Override write to handle auto sync settings, and the company of the accounts."""
+        followers = self.env["tesote.account"]
+        if "company_id" in vals:
+            # The accounts that nobody moved to another company go along with the settings
+            followers = (
+                self.sudo()
+                .with_context(active_test=False)
+                .account_ids.filtered(lambda a: a.company_id == a.backend_id.company_id)
+            )
         result = super(TesoteBackend, self).write(vals)
+        for account in followers:
+            company = account._get_own_company()
+            if account.company_id != company:
+                account.company_id = company
 
         # Update cron job when auto sync settings change
         if "auto_sync_enabled" in vals or "sync_interval_hours" in vals:
@@ -240,6 +255,7 @@ class TesoteBackend(models.Model):
         """Open the singleton configuration or create if it doesn't exist."""
         backend = self.search([], limit=1)
         if not backend:
+            self._check_not_of_another_company()
             # Create default configuration
             backend = self.create(
                 {
@@ -264,6 +280,18 @@ class TesoteBackend(models.Model):
             "view_id": self.env.ref("tesote_connector.view_tesote_backend_form").id,
             "target": "current",
         }
+
+    @api.model
+    def _check_not_of_another_company(self):
+        """There is one connection for the whole Odoo, and only its company sees it."""
+        if self.sudo().search_count([], limit=1):
+            raise UserError(
+                _(
+                    "The connection to Tesote belongs to another company. Select all your "
+                    "companies in the company selector and open it again. If that does not show "
+                    "it, ask the accounting manager of that company."
+                )
+            )
 
     @api.depends("account_ids")
     def _compute_counts(self):
@@ -444,8 +472,8 @@ class TesoteBackend(models.Model):
     def _import_accounts_background(self, backend_id):
         """Background worker for account import."""
         with self.env.registry.cursor() as new_cr:
-            # Create new environment with new cursor
-            new_env = api.Environment(new_cr, self.env.uid, self.env.context)
+            # Create new environment with new cursor. As superuser: the accounts of every company
+            new_env = api.Environment(new_cr, self.env.uid, self.env.context, su=True)
             backend = new_env["tesote.backend"].browse(backend_id)
 
             # Create sync log
@@ -484,39 +512,49 @@ class TesoteBackend(models.Model):
                 new_cr.commit()
 
                 # Sync balances for mapped accounts (if suspense account configured)
-                balance_adjustments = 0
-                without_entry = []
+                balance_adjustments = defaultdict(int)
+                without_entry = defaultdict(list)
                 if backend.suspense_account_id:
                     mapped_accounts = backend.account_ids.filtered(lambda a: a.odoo_account_id)
-                    # Whatever company the person works in at the moment
-                    for account in mapped_accounts.with_company(backend.company_id):
+                    for account in mapped_accounts:
+                        # Whatever company the person works in at the moment
+                        company = account.company_id
+                        account = account.with_company(company)
                         obstacle = account._balance_entry_obstacle()
                         if obstacle:
-                            without_entry.append(f"{account.name}: {obstacle}")
+                            without_entry[company].append(f"{account.name}: {obstacle}")
                             continue
                         try:
                             # Commits each entry, and tries again what another import disturbed
                             if retrying(account.sync_balance_to_odoo, account.env):
-                                balance_adjustments += 1
+                                balance_adjustments[company] += 1
                         except Exception as e:
                             new_cr.rollback()
                             _logger.warning(f"Balance sync failed for {account.name}: {e}")
-                            without_entry.append(f"{account.name}: {e}")
+                            without_entry[company].append(f"{account.name}: {e}")
 
-                details = new_env._("%s accounts imported", count)
-                if balance_adjustments:
-                    details += "\n" + new_env._("%s balance entries posted", balance_adjustments)
-
+                # A log names accounts, so each other company with something to read gets its own
+                others = {*balance_adjustments, *without_entry} - {log.company_id}
+                details = [new_env._("%s accounts imported", count)]
                 result = {"records_added": count, "api_calls": 1}
-                if without_entry:
-                    heading = new_env._("No balance entry was posted for:")
-                    log.set_warning("\n".join([details, heading, *without_entry]), **result)
-                else:
-                    log.set_success(details=details, **result)
+                for company in (log.company_id, *others):
+                    company_log = log
+                    if company in others:
+                        company_log, details, result = log._create_for_company(company), [], {}
+                    if balance_adjustments[company]:
+                        details.append(
+                            new_env._("%s balance entries posted", balance_adjustments[company])
+                        )
+                    if without_entry[company]:
+                        details.append(new_env._("No balance entry was posted for:"))
+                        details += without_entry[company]
+                        company_log.set_warning("\n".join(details), **result)
+                    else:
+                        company_log.set_success(details="\n".join(details), **result)
 
                 _logger.info(
                     f"Background account import completed: {count} accounts imported, "
-                    f"{balance_adjustments} balance adjustments"
+                    f"{sum(balance_adjustments.values())} balance adjustments"
                 )
 
                 # Commit the transaction
@@ -533,7 +571,7 @@ class TesoteBackend(models.Model):
         self.ensure_one()
         self.check_access("write")
 
-        if not self.account_ids:
+        if not self.sudo().account_ids:
             raise UserError(_("No accounts to sync. Please import accounts first."))
 
         # Start background sync
@@ -558,8 +596,8 @@ class TesoteBackend(models.Model):
     def _sync_transactions_background(self, backend_id):
         """Background worker for transaction sync."""
         with self.env.registry.cursor() as new_cr:
-            # Create new environment with new cursor
-            new_env = api.Environment(new_cr, self.env.uid, self.env.context)
+            # Create new environment with new cursor. As superuser: the accounts of every company
+            new_env = api.Environment(new_cr, self.env.uid, self.env.context, su=True)
             backend = new_env["tesote.backend"].browse(backend_id)
 
             # Create sync log
@@ -585,8 +623,8 @@ class TesoteBackend(models.Model):
     def _scheduled_full_sync_background(self, backend_id):
         """Background worker for scheduled full sync (accounts + transactions)."""
         with self.env.registry.cursor() as new_cr:
-            # Create new environment with new cursor
-            new_env = api.Environment(new_cr, self.env.uid, self.env.context)
+            # Create new environment with new cursor. As superuser: the accounts of every company
+            new_env = api.Environment(new_cr, self.env.uid, self.env.context, su=True)
             backend = new_env["tesote.backend"].browse(backend_id)
 
             # Create sync log for the full operation
@@ -626,6 +664,7 @@ class TesoteBackend(models.Model):
         """
         Sync the transactions of some accounts and write how it went in the log.
 
+        A log names accounts, so those of another company than the log's get a log of their own.
         Commits after every page (see TransactionSync).
 
         Args:
@@ -635,8 +674,23 @@ class TesoteBackend(models.Model):
             deadline: Deadline of the run, if Odoo limits its time
 
         Returns:
-            The TransactionSync that ran
+            The TransactionSync of each company
         """
+        by_company = accounts.grouped("company_id")
+        syncs = [
+            self._sync_accounts_of_log(
+                by_company.pop(log.company_id, accounts.browse()), log, accounts_imported, deadline
+            )
+        ]
+        for company, company_accounts in by_company.items():
+            company_log = log._create_for_company(company)
+            syncs.append(
+                self._sync_accounts_of_log(company_accounts, company_log, deadline=deadline)
+            )
+        return syncs
+
+    def _sync_accounts_of_log(self, accounts, log, accounts_imported=0, deadline=None):
+        """Sync the accounts of the log's company (see _sync_accounts)."""
         from ..components.adapter import TesoteAdapter
         from ..components.transaction_sync import TransactionSync
 
@@ -719,26 +773,28 @@ class TesoteBackend(models.Model):
             self, "manual_sync", account_id=accounts.id if len(accounts) == 1 else False
         )
 
-        sync = self._sync_accounts(accounts, log, deadline=Deadline())
+        syncs = self._sync_accounts(accounts, log, deadline=Deadline())
         self.env.cr.commit()  # the log stays when the failures are raised
 
-        if sync.failures:
-            raise UserError("\n".join(sync.failures))
+        failures = [failure for sync in syncs for failure in sync.failures]
+        if failures:
+            raise UserError("\n".join(failures))
 
+        remarks = [remark for sync in syncs for remark in sync.remarks]
         message = _(
             "Transactions synced: %(added)d added, %(modified)d modified, %(removed)d removed",
-            added=sync.added,
-            modified=sync.modified,
-            removed=sync.removed,
+            added=sum(sync.added for sync in syncs),
+            modified=sum(sync.modified for sync in syncs),
+            removed=sum(sync.removed for sync in syncs),
         )
         return {
             "type": "ir.actions.client",
             "tag": "display_notification",
             "params": {
-                "title": _("Sync Incomplete") if sync.remarks else _("Sync Complete"),
-                "message": "\n".join([message, *sync.remarks]),
-                "type": "warning" if sync.remarks else "success",
-                "sticky": bool(sync.remarks),
+                "title": _("Sync Incomplete") if remarks else _("Sync Complete"),
+                "message": "\n".join([message, *remarks]),
+                "type": "warning" if remarks else "success",
+                "sticky": bool(remarks),
             },
         }
 
@@ -788,7 +844,8 @@ class TesoteBackend(models.Model):
     @api.model
     def _scheduler_import_accounts(self):
         """Scheduled job to import accounts."""
-        backends = self.search([("active", "=", True), ("auto_sync_enabled", "=", True)])
+        # sudo: whatever companies the user of the scheduled action has
+        backends = self.sudo().search([("active", "=", True), ("auto_sync_enabled", "=", True)])
         for backend in backends:
             try:
                 backend.import_accounts()
@@ -798,7 +855,8 @@ class TesoteBackend(models.Model):
     @api.model
     def _scheduler_sync_transactions(self):
         """Scheduled job to sync all data (accounts + transactions)."""
-        backends = self.search([("active", "=", True), ("auto_sync_enabled", "=", True)])
+        # sudo: whatever companies the user of the scheduled action has
+        backends = self.sudo().search([("active", "=", True), ("auto_sync_enabled", "=", True)])
         for backend in backends:
             try:
                 # Start full sync in background (accounts first, then transactions)

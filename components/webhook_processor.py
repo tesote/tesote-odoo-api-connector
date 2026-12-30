@@ -1,4 +1,5 @@
 from datetime import timedelta
+from functools import partial
 
 from odoo import fields
 from odoo.exceptions import UserError
@@ -50,6 +51,7 @@ class WebhookProcessor:
             _logger.error(f"Webhook event {webhook_event_id} not found")
             return False
 
+        webhook_event._compute_account_id()  # it may have arrived before its account was here
         webhook_event.log_processing_start()
         cr.commit()
 
@@ -76,7 +78,9 @@ class WebhookProcessor:
         data = webhook_event.get_payload_data().get("data") or {}
 
         if event_type in ("accounts.created", "accounts.updated"):
-            self._import_account(self._account_id(data, "account_id", "id"), backend)
+            account_id = self._account_id(data, "account_id", "id")
+            self._import_account(account_id, backend)
+            webhook_event.account_id = self._find_account(account_id, backend)
             return True
         if event_type == "sync.updates_available":
             return self._sync_transactions(
@@ -98,11 +102,7 @@ class WebhookProcessor:
         TesoteAccountImporter(backend.env, backend.id).run(account_id, TesoteAdapter(backend))
 
     def _find_account(self, account_id, backend):
-        return (
-            backend.env["tesote.account"]
-            .with_context(active_test=False)
-            .search([("tesote_id", "=", account_id), ("backend_id", "=", backend.id)], limit=1)
-        )
+        return backend.env["tesote.account"]._find_by_tesote_id(backend, account_id)
 
     def _sync_transactions(self, account_id, webhook_event):
         backend = webhook_event.backend_id
@@ -111,39 +111,45 @@ class WebhookProcessor:
             _logger.info(f"Account {account_id} not found, importing it")
             self._import_account(account_id, backend)
             account = self._find_account(account_id, backend)
+            webhook_event.account_id = account
 
         if not account.active:
             _logger.info(f"Account {account_id} is archived, its transactions are not synced")
             return True
 
-        sync = TransactionSync(backend, TesoteAdapter(backend), deadline=self.deadline).run(account)
+        keep_notices = partial(
+            self._keep_notices, account, webhook_event, webhook_event.processing_log
+        )
+        sync = TransactionSync(
+            backend, TesoteAdapter(backend), deadline=self.deadline, keep_notices=keep_notices
+        ).run(account)
         if sync.notices:
-            self._keep_notices(sync, account, webhook_event)
+            keep_notices(sync)  # with the counts of the whole run
+            self.env.cr.commit()
         if sync.failures:
             raise UserError("\n".join(sync.failures))
         return not sync.unfinished
 
-    def _keep_notices(self, sync, account, webhook_event):
+    def _keep_notices(self, account, webhook_event, earlier_log, sync):
         """
         Write what a person has to know in the event and in a sync log, as other syncs do.
 
         A next attempt does not find it again, so it stays also when a later page failed.
         """
         notices = "\n".join(sync.notices)
-        webhook_event.processing_log = "\n".join(
-            filter(None, [webhook_event.processing_log, notices])
-        )
-        log = account.env["tesote.sync.log"].create_log(
-            account.backend_id, "webhook", account_id=account.id
-        )
-        log.set_warning(
+        webhook_event.processing_log = "\n".join(filter(None, [earlier_log, notices]))
+        # A page that failed was rolled back, and the log with it when it had just been created
+        if not (sync.log and sync.log.exists()):
+            sync.log = account.env["tesote.sync.log"].create_log(
+                account.backend_id, "webhook", account_id=account.id
+            )
+        sync.log.set_warning(
             notices,
             records_added=sync.added,
             records_modified=sync.modified,
             records_removed=sync.removed,
             api_calls=sync.api_calls,
         )
-        self.env.cr.commit()
 
     def process_pending_events(self, limit=100):
         """
@@ -161,6 +167,7 @@ class WebhookProcessor:
                 ("processing_started_at", "<", now - INTERRUPTED_AFTER),
             ]
         ):
+            event.processed_at = now  # it started too long ago for the figures to take it
             event.log_processing_error("The processing was interrupted")
 
         due_events = WebhookEvent.search(

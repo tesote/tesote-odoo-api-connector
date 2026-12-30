@@ -3,7 +3,7 @@
 
 {
     "name": "Tesote Connector",
-    "version": "18.0.1.1.0",
+    "version": "18.0.1.2.0",
     "author": "tesote.com",
     "maintainer": "tesote.com",
     "website": "https://tesote.com/",
@@ -108,6 +108,7 @@ API Documentation: https://equipo.tesote.com/api/docs?version=v2
     "external_dependencies": {"python": ["requests"]},
     "data": [
         "security/ir.model.access.csv",
+        "security/tesote_security.xml",
         "data/ir_cron_data.xml",
         "data/webhook_monitoring_cron.xml",
         "views/tesote_backend_views.xml",
