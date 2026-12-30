@@ -80,6 +80,34 @@ class TestCompanies(CompaniesCase):
             with self.subTest(name), self.assertRaises(AccessError):
                 action()
 
+    def test_nobody_adds_a_movement_to_an_account_of_another_company(self):
+        self.on_its_own_cursor(self.account, "import_transactions")
+        self.other_account.company_id = self.other
+        Movement = self.env["tesote.transaction"].with_user(self.other_manager)
+        values = {
+            "name": "By hand",
+            "tesote_id": "by-hand",
+            "backend_id": self.backend.id,
+            "account_id": self.account.id,
+            "transaction_date": "2026-01-05",
+            "amount": 5.0,
+            "currency_id": self.company.currency_id.id,
+            "status": "completed",
+        }
+        defaults = {f"default_{name}": value for name, value in values.items()}
+        theirs = self.account.transaction_ids[:1].with_user(self.other_manager)
+        self.assertTrue(theirs)
+        for name, action in (
+            ("create", lambda: Movement.create(values)),
+            ("create from defaults", lambda: Movement.with_context(**defaults).create({})),
+            ("copy", lambda: theirs.copy({"tesote_id": "by-hand"})),
+        ):
+            with self.subTest(name), self.assertRaises(AccessError):
+                action()
+
+        ours = Movement.create({**values, "account_id": self.other_account.id})
+        self.assertEqual(ours.company_id, self.other)
+
     def test_the_other_company_works_with_its_own_account(self):
         self.other_account.company_id = self.other
         account = self.other_account.with_user(self.other_manager)
