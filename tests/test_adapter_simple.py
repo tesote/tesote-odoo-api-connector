@@ -30,7 +30,7 @@ class TestTesoteAdapterSimple:
         backend.api_token = "test_bearer_token_123"
         backend.rate_limit_calls = 200
         backend.rate_limit_period = 60
-        backend._module_version = "18.0.1.0.0"
+        backend._module_version = "18.0.1.1.0"
         return backend
 
     @pytest.fixture
@@ -66,8 +66,8 @@ class TestTesoteAdapterSimple:
         session = adapter.session
         user_agent = session.headers["User-Agent"]
 
-        # Should be in format: TesoteOdooConnector/18.0.1.0.0 (API/v2; Odoo/18.0; Python/requests)
-        expected = "TesoteOdooConnector/18.0.1.0.0 (API/v2; Odoo/18.0; Python/requests)"
+        # Should be in format: TesoteOdooConnector/18.0.1.1.0 (API/v2; Odoo/18.0; Python/requests)
+        expected = "TesoteOdooConnector/18.0.1.1.0 (API/v2; Odoo/18.0; Python/requests)"
         assert user_agent == expected, f"Expected '{expected}', got '{user_agent}'"
 
     def test_get_url_construction(self, adapter):

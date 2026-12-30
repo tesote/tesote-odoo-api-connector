@@ -137,6 +137,18 @@ class TestTesoteAdapter:
         assert result["bank_name"] == "Santander"
 
     @responses.activate
+    def test_get_account_unwraps_the_account(self, adapter):
+        """Test the shape API v2 answers with."""
+        responses.add(
+            responses.GET,
+            "https://staging.tesote.com/api/v2/accounts/acc-1",
+            json={"account": {"id": "acc-1", "name": "Account"}},
+            status=200,
+        )
+
+        assert adapter.get_account("acc-1") == {"id": "acc-1", "name": "Account"}
+
+    @responses.activate
     def test_sync_transactions(self, adapter):
         """Test syncing transactions with nested endpoint."""
         account_id = "acc-001"

@@ -126,7 +126,7 @@ def _configure_sentry_for_odoo(dsn):
             # Attach stack traces to messages
             attach_stacktrace=True,
             # Release version (use module version)
-            release="tesote_connector@18.0.1.0.0",
+            release="tesote_connector@18.0.1.1.0",
             # Additional tags
             tags={
                 "module": "tesote_connector",

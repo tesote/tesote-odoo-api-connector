@@ -190,6 +190,7 @@ class TestPhase4Security(unittest.TestCase):
         event.ensure_one = MagicMock()
         event.event_id = "evt_test_123"
         event.event_type = "sync.updates_available"
+        event.webhook_config_id = MagicMock(retry_max_attempts=3)
 
         # Test log_processing_start
         with patch("models.tesote_webhook_event.fields") as mock_fields:

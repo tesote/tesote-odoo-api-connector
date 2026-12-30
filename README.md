@@ -4,6 +4,26 @@ Odoo 18.0 connector for **tesote.com API v2.0.0** - Real-time financial data syn
 
 ## Recent Updates
 
+**18.0.1.1.0 - please update**
+
+Fixes to the balance entries, the transaction sync, the access rights and the webhooks. Update the module (Apps → Tesote Connector → Upgrade), then go through the list.
+
+- **Balance entries are posted in the right currency.** The balance is compared in the account's own currency, and a difference is posted at Odoo's rate of the day. Without a rate nothing is posted, also when it is the company's currency that has none yet.
+- **A difference is posted once, whoever starts the import.** Two imports at the same time no longer post it twice, the entries of all branches count, and the entry has the date where you are. Two Tesote accounts linked to the same Odoo account get no entry: link each one to its own.
+- **Amounts have the decimals of their currency**, two or not. The amounts of transactions in currencies whose smallest unit is not a hundredth (CLP, PYG, JPY, KWD and others) were read wrong. The update corrects the stored ones.
+- **A balance that Tesote did not send is not a balance of 0.** Tesote sends balances only when the workspace turns them on. Until then the account shows none ("Balance Received" is off) and no entry is posted. The sync log of the import lists every mapped account that got no entry, and why.
+- **The transaction sync reads every page**, saves its position with each one, and continues there after a failure or when its time is up. A first page that cannot be stored is kept for the next sync. The sync log has the status "Warning" and names the accounts when a sync was not complete.
+- **The connection is for accounting managers** (Accounting → Administrator). Other users no longer see *API Settings*, the API token, the webhook secret, or the buttons *Import Transactions* and *Sync*, and cannot start a sync, retry a webhook or change a sync log. They read accounts, transactions and sync logs as before.
+- **Webhooks work.** Odoo accepts what Tesote sends, reads the account from the API as the import does, and tries a failed event again by itself: after 5 minutes, 1 hour and 6 hours ("Max Retry Attempts" in the webhook settings). They are processed by the scheduled action *Tesote: Process Webhook Events*. A webhook that Odoo refuses, for example because the secret is wrong, now gets an HTTP error, so Tesote shows it as failed and not as delivered. The clock of your server must be right: a webhook more than 5 minutes away from it is refused.
+- **The Spanish texts appear.** Odoo 18 skipped most of the translation, because of its format.
+- Updating the module no longer switches the automatic sync off. If an earlier update did (*API Settings* says it is on and the sync logs show none), switch it off, save, and switch it on again.
+
+After the update:
+
+1. **Check the balance entries that were posted before.** They are in the journal *Tesote Adjustments* (`TSADJ`), with the reference `TESOTE-BAL-` and the account's Tesote ID. Two kinds are wrong: on an account with a currency of its own, a line whose amount in currency is the same number as its debit or credit; and an entry that brought an account to 0 although it has money. The update does not change them. Reverse the wrong ones first, then press *Import Accounts*: it posts what is missing from the right balance.
+2. **Create a new API token in Tesote** and paste it in *API Settings*, because it was visible to more people than it should. If you use the accounting API of this module, change the webhook secret too.
+3. **If you use webhooks**, paste the secret key that Tesote shows for the webhook in *Webhook Settings*. Tesote creates it; it cannot be typed there.
+
 **Latest Fixes (January 2025)**:
 - Fixed account balance field mapping - now correctly reads `balance_cents`/`available_balance_cents` from API and converts to dollars
 - Updated to use RESTful nested sync endpoint: `POST /api/v2/accounts/{id}/transactions/sync` (recommended structure)
@@ -148,7 +168,7 @@ sudo systemctl restart odoo18
 
 6. **Configure in tesote.com**:
    - Use the generated webhook URL in your tesote.com API settings
-   - Copy the secret key from the configuration (click "Show Secret")
+   - Copy the secret key that Tesote shows for the webhook into **Secret Key** in Odoo
    - Subscribe to the events you've enabled in Odoo
 
 ## Usage
@@ -209,8 +229,11 @@ uv run isort .
 
 ### Testing
 ```bash
-# Run all 112 tests
+# Run all tests with Odoo mocked
 uv run pytest
+
+# Run tests/real_odoo in a real Odoo 18, on an empty database (needs Docker)
+bin/test-odoo
 
 # Run with coverage report
 uv run pytest --cov=. --cov-report=term-missing
@@ -221,7 +244,7 @@ uv run pytest tests/test_webhook*.py -v      # Webhook tests
 uv run pytest tests/test_phase4_security.py -v  # Security tests
 ```
 
-All tests can run without Odoo installation thanks to mock infrastructure in `tests/conftest.py`.
+The tests of `pytest` run without Odoo, thanks to the mocks in `tests/conftest.py`. A mock accepts any field and any method, so what depends on Odoo (fields, currencies, access rights, commits) is tested in `tests/real_odoo`. CI runs both.
 
 ### Additional Tools
 - **pgAdmin**: http://localhost:5050 (admin@tesote.com / admin)
@@ -242,7 +265,7 @@ All tests can run without Odoo installation thanks to mock infrastructure in `te
 ### Account Fields
 | tesote.com API Field       | Odoo Field                 | Notes                           |
 |----------------------------|----------------------------|---------------------------------|
-| `balance_cents`            | `balance`                  | Converted from cents to dollars |
+| `balance_cents`            | `balance`                  | In the account's currency. `balance_received` tells whether Tesote sent one |
 | `available_balance_cents`  | `balance` (fallback)       | Used if balance_cents not set   |
 | `balance_data_current_as_of` | `balance_data_current_as_of` | ISO timestamp of balance data |
 | `id`                       | `tesote_id`                | Unique account identifier       |

@@ -12,8 +12,10 @@ from odoo import _, api, fields, models
 
 # Handle both package and direct imports for testing
 try:
+    from ..components.mapper import balance_from_tesote
     from ..utils.colored_logger import get_logger
 except ImportError:
+    from components.mapper import balance_from_tesote
     from utils.colored_logger import get_logger
 
 _logger = get_logger(__name__, category="sync")
@@ -63,7 +65,15 @@ class TesoteAccount(models.Model):
 
     account_data = fields.Text(string="Account Data", help="Additional account data in JSON format")
 
-    balance = fields.Float(string="Balance", digits="Account", help="Current account balance")
+    # With the decimals of the currency, two or not
+    balance = fields.Monetary(string="Balance", help="Current account balance")
+
+    balance_received = fields.Boolean(
+        string="Balance Received",
+        readonly=True,
+        help="Whether Tesote sent a balance the last time the account was read. "
+        "Without it the balance shown is not one, and no entry is posted from it.",
+    )
 
     currency_id = fields.Many2one("res.currency", string="Currency", help="Account currency")
 
@@ -84,6 +94,12 @@ class TesoteAccount(models.Model):
     transaction_ids = fields.One2many("tesote.transaction", "account_id", string="Transactions")
 
     sync_cursor = fields.Char(string="Sync Cursor", help="Cursor for incremental transaction sync")
+
+    page_to_store = fields.Text(
+        string="Page To Store",
+        readonly=True,
+        help="Transactions that Tesote sent and that could not be stored yet",
+    )
 
     sync_date = fields.Datetime(string="Last Sync", help="Last successful transaction sync date")
 
@@ -179,6 +195,9 @@ class TesoteAccount(models.Model):
             account.move record if adjustment was created, False otherwise
         """
         self.ensure_one()
+        self.check_access("write")
+        # Whatever company the person works in at the moment
+        self = self.with_company(self.backend_id.company_id)
 
         # Check if account is mapped to Odoo
         if not self.odoo_account_id:
@@ -192,29 +211,24 @@ class TesoteAccount(models.Model):
             )
             return False
 
-        # Check currency compatibility - only sync if currencies match
-        odoo_account_currency = (
-            self.odoo_account_id.currency_id or self.odoo_account_id.company_id.currency_id
-        )
-        if self.currency_id and odoo_account_currency and self.currency_id != odoo_account_currency:
-            _logger.warning(
-                f"Currency mismatch for {self.name}: "
-                f"Tesote={self.currency_id.name}, Odoo={odoo_account_currency.name}. "
-                f"Skipping balance sync to avoid incorrect adjustments."
-            )
+        obstacle = self._balance_entry_obstacle()
+        if obstacle:
+            _logger.warning(f"No balance entry for {self.name}: {obstacle}")
             return False
 
-        # Get current Odoo account balance (sum of debits - credits)
+        # Two imports at the same time would both find the difference and post it twice. This makes
+        # the second one wait for the first, and then fail: Odoo rolls back and tries it again
+        self.env.cr.execute(
+            "UPDATE tesote_account SET write_date = write_date WHERE id = %s", (self.id,)
+        )
+
+        # Both balances and the difference are in the Odoo account's currency
+        currency = self._get_odoo_account_currency()
         odoo_balance = self._get_odoo_account_balance()
+        tesote_balance = currency.round(self.balance)
+        difference = currency.round(tesote_balance - odoo_balance)
 
-        # Get Tesote balance (already stored on this record)
-        tesote_balance = self.balance or 0.0
-
-        # Calculate difference
-        difference = tesote_balance - odoo_balance
-
-        # Skip if no difference (within small tolerance for floating point)
-        if abs(difference) < 0.01:
+        if currency.is_zero(difference):
             _logger.debug(
                 f"Account {self.name} balance already matches: "
                 f"Tesote={tesote_balance}, Odoo={odoo_balance}"
@@ -229,45 +243,81 @@ class TesoteAccount(models.Model):
         # Create adjustment journal entry
         return self._create_balance_adjustment(difference)
 
+    def _get_odoo_account_currency(self):
+        """The currency the linked Odoo account is kept in: its own, or the company's."""
+        return self.odoo_account_id.currency_id or self.backend_id.company_id.currency_id
+
+    def _balance_entry_obstacle(self):
+        """Why no balance entry can be posted for this mapped account, or False when one can."""
+        self.ensure_one()
+
+        if not self.balance_received:
+            return _("Tesote sent no balance for it. Turn balances in the API on in Tesote")
+
+        currency = self._get_odoo_account_currency()
+        if self.currency_id != currency:
+            return _(
+                "Tesote keeps it in %(tesote)s and the Odoo account is in %(odoo)s",
+                tesote=self.currency_id.name or _("an unknown currency"),
+                odoo=currency.name,
+            )
+
+        others = self.search(
+            [
+                ("odoo_account_id", "=", self.odoo_account_id.id),
+                ("currency_id", "=", self.currency_id.id),
+                ("id", "!=", self.id),
+            ]
+        )
+        if others:
+            return _(
+                "The Odoo account is linked to %s too. Link each one to an Odoo account of its own",
+                ", ".join(others.mapped("name")),
+            )
+
+        today = fields.Date.context_today(self)
+        return currency._tesote_rate_obstacle(self.backend_id.company_id, today)
+
     def _get_odoo_account_balance(self):
         """
         Calculate the current balance of the linked Odoo account.
 
-        Computes balance from posted account.move.line entries as
-        sum(debit) - sum(credit). Odoo 18 does not provide a current_balance
-        field on account.account, so we calculate it directly.
+        Adds up the posted lines of the backend's company (an account can be shared by several):
+        debit - credit, or the amount in currency when the account has a currency of its own.
 
         Returns:
-            float: The account balance (debit - credit)
+            float: The balance in the account's currency
         """
         self.ensure_one()
 
         if not self.odoo_account_id:
             return 0.0
 
-        # Query posted move lines for this account
-        result = self.env["account.move.line"].read_group(
-            domain=[
-                ("account_id", "=", self.odoo_account_id.id),
-                ("parent_state", "=", "posted"),
-            ],
-            fields=["debit:sum", "credit:sum"],
-            groupby=[],
-        )
+        company = self.backend_id.company_id
+        currency = self._get_odoo_account_currency()
+        domain = [
+            ("account_id", "=", self.odoo_account_id.id),
+            ("parent_state", "=", "posted"),
+            ("company_id", "child_of", company.id),
+        ]
+        total = "balance:sum"
+        if currency != company.currency_id:
+            domain.append(("currency_id", "=", currency.id))
+            total = "amount_currency:sum"
 
-        if result:
-            debit = result[0].get("debit", 0.0) or 0.0
-            credit = result[0].get("credit", 0.0) or 0.0
-            return debit - credit
-
-        return 0.0
+        # sudo: every line counts, also those of a branch that the person does not see.
+        # Not read_group: Odoo leaves the amount in currency out of its answer
+        MoveLine = self.env["account.move.line"].sudo()
+        [(balance,)] = MoveLine._read_group(domain, aggregates=[total])
+        return balance or 0.0
 
     def _create_balance_adjustment(self, amount):
         """
         Create a journal entry to adjust the Odoo account balance.
 
         Args:
-            amount: The adjustment amount (positive = increase, negative = decrease)
+            amount: The adjustment in the account's currency (positive = increase,
+                negative = decrease)
 
         Returns:
             Created account.move record
@@ -278,9 +328,11 @@ class TesoteAccount(models.Model):
         journal = self._get_adjustment_journal()
 
         # Prepare move values
+        company = self.backend_id.company_id
+        today = fields.Date.context_today(self)  # a day later in UTC, in the evening of America
         move_vals = {
             "journal_id": journal.id,
-            "date": fields.Date.today(),
+            "date": today,
             "ref": f"TESOTE-BAL-{self.tesote_id}",
             "narration": _(
                 "Balance adjustment for Tesote account %(account)s",
@@ -288,55 +340,29 @@ class TesoteAccount(models.Model):
             ),
         }
 
-        # Create move lines
-        bank_account = self.odoo_account_id
-        suspense_account = self.backend_id.suspense_account_id
-
-        # Handle multi-currency: check if bank account uses a different currency
-        company_currency = self.backend_id.company_id.currency_id
-        bank_currency = bank_account.currency_id or company_currency
-        is_multi_currency = bank_currency != company_currency
-
-        if amount > 0:
-            # Need to increase bank balance: Debit bank, Credit suspense
-            bank_line = {
-                "account_id": bank_account.id,
-                "debit": abs(amount),
-                "credit": 0,
-                "name": _("Tesote balance adjustment"),
-            }
-            suspense_line = {
-                "account_id": suspense_account.id,
-                "debit": 0,
-                "credit": abs(amount),
-                "name": _("Tesote balance adjustment"),
-            }
-        else:
-            # Need to decrease bank balance: Credit bank, Debit suspense
-            bank_line = {
-                "account_id": bank_account.id,
-                "debit": 0,
-                "credit": abs(amount),
-                "name": _("Tesote balance adjustment"),
-            }
-            suspense_line = {
-                "account_id": suspense_account.id,
-                "debit": abs(amount),
-                "credit": 0,
-                "name": _("Tesote balance adjustment"),
-            }
-
-        # Add currency fields for multi-currency bank accounts
-        if is_multi_currency:
-            bank_line["currency_id"] = bank_currency.id
-            bank_line["amount_currency"] = amount  # Signed amount in foreign currency
-
-        lines = [(0, 0, bank_line), (0, 0, suspense_line)]
-
-        move_vals["line_ids"] = lines
+        # Both lines carry the amount in the account's currency and its value in the company's
+        currency = self._get_odoo_account_currency()
+        balance = currency._tesote_convert(amount, company, today)
+        move_vals["line_ids"] = [
+            (
+                0,
+                0,
+                {
+                    "account_id": account.id,
+                    "currency_id": currency.id,
+                    "amount_currency": sign * amount,
+                    "balance": sign * balance,
+                    "name": _("Tesote balance adjustment"),
+                },
+            )
+            for account, sign in (
+                (self.odoo_account_id, 1),
+                (self.backend_id.suspense_account_id, -1),
+            )
+        ]
 
         # Create and post the journal entry
-        move = self.env["account.move"].create(move_vals)
+        move = self.env["account.move"].with_company(company).create(move_vals)
         move.action_post()
 
         _logger.info(f"Created balance adjustment journal entry {move.name} for {self.name}")
@@ -426,29 +452,12 @@ class TesoteAccount(models.Model):
             "tesote_updated_at": self._parse_tesote_datetime(data.get("tesote_updated_at")),
         }
 
-        # Set balance if available - API returns balance_cents in nested 'data' field
-        # Try nested data field first (API v2 structure), then fallback to root level
+        # Tesote may leave the balance out: that is not a balance of 0
         nested_data = data.get("data", {})
-        balance_cents = nested_data.get("balance_cents") or nested_data.get(
-            "available_balance_cents"
-        )
-
-        # Fallback to root level if not in nested data
-        if balance_cents is None:
-            balance_cents = data.get("balance_cents") or data.get("available_balance_cents")
-
-        if balance_cents is not None:
-            # Handle both string and numeric values
-            balance_cents_num = (
-                float(balance_cents) if isinstance(balance_cents, str) else balance_cents
-            )
-            vals["balance"] = balance_cents_num / 100.0
-            _logger.info(f"Converted balance: {balance_cents} cents -> ${vals['balance']}")
-        else:
-            _logger.warning(
-                f"No balance data in API response for account {data.get('id')}. "
-                f"Checked both nested data.balance_cents and root balance_cents fields."
-            )
+        balance = balance_from_tesote(data)
+        vals["balance_received"] = balance is not None
+        if balance is not None:
+            vals["balance"] = balance
 
         # Store balance timestamp if available - check nested data first
         balance_timestamp = nested_data.get("balance_data_current_as_of") or data.get(
@@ -499,29 +508,12 @@ class TesoteAccount(models.Model):
             "tesote_updated_at": self._parse_tesote_datetime(data.get("tesote_updated_at")),
         }
 
-        # Update balance if available - API returns balance_cents in nested 'data' field
-        # Try nested data field first (API v2 structure), then fallback to root level
+        # Tesote may leave the balance out: that is not a balance of 0
         nested_data = data.get("data", {})
-        balance_cents = nested_data.get("balance_cents") or nested_data.get(
-            "available_balance_cents"
-        )
-
-        # Fallback to root level if not in nested data
-        if balance_cents is None:
-            balance_cents = data.get("balance_cents") or data.get("available_balance_cents")
-
-        if balance_cents is not None:
-            # Handle both string and numeric values
-            balance_cents_num = (
-                float(balance_cents) if isinstance(balance_cents, str) else balance_cents
-            )
-            vals["balance"] = balance_cents_num / 100.0
-            _logger.info(f"Converted balance: {balance_cents} cents -> ${vals['balance']}")
-        else:
-            _logger.warning(
-                f"No balance data in API response for account {data.get('id')}. "
-                f"Checked both nested data.balance_cents and root balance_cents fields."
-            )
+        balance = balance_from_tesote(data)
+        vals["balance_received"] = balance is not None
+        if balance is not None:
+            vals["balance"] = balance
 
         # Update balance timestamp if available - check nested data first
         balance_timestamp = nested_data.get("balance_data_current_as_of") or data.get(

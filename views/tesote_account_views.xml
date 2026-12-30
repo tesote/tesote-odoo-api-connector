@@ -7,7 +7,7 @@
         <field name="arch" type="xml">
             <form string="Tesote Account" create="false" delete="false">
                 <header>
-                    <button name="import_transactions" type="object" string="Import Transactions" class="btn-primary" icon="fa-download"/>
+                    <button name="import_transactions" type="object" string="Import Transactions" class="btn-primary" icon="fa-download" groups="account.group_account_manager"/>
                 </header>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
@@ -28,7 +28,8 @@
                             <field name="backend_id" readonly="1"/>
                             <field name="bank_name"/>
                             <field name="legal_entity_name"/>
-                            <field name="balance"/>
+                            <field name="balance" invisible="not balance_received"/>
+                            <field name="balance_received"/>
                             <field name="currency_id"/>
                             <field name="active"/>
                         </group>
@@ -64,13 +65,14 @@
                 <field name="name"/>
                 <field name="tesote_id"/>
                 <field name="bank_name"/>
-                <field name="balance"/>
+                <field name="balance" invisible="not balance_received"/>
+                <field name="balance_received" optional="hide"/>
                 <field name="currency_id"/>
                 <field name="transaction_count"/>
                 <field name="sync_date"/>
                 <field name="active"/>
                 <field name="create_date"/>
-                <button name="import_transactions" type="object" string="Sync" icon="fa-sync"/>
+                <button name="import_transactions" type="object" string="Sync" icon="fa-sync" groups="account.group_account_manager"/>
             </list>
         </field>
     </record>

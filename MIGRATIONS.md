@@ -60,6 +60,13 @@ This preserves data while applying new migrations.
 
 This module uses a **custom migration framework** alongside Odoo's native ORM table creation.
 
+> **Changes for existing databases go in `migrations/<module version>/post-*.py`** (Odoo's own upgrade scripts: a function `migrate(cr, version)`). Odoo runs them once, when the module is upgraded to that version. The framework described below runs only from `post_init_hook`, which Odoo calls when the module is installed and never when it is upgraded.
+
+| Module version | Script | What it does |
+|----------------|--------|--------------|
+| `18.0.1.1.0` | `post-mark_received_balances.py` | Marks the stored balances that Tesote really sent (`balance_received`), by the payload stored next to them. Changes no balance and no accounting entry |
+| `18.0.1.1.0` | `post-read_amounts_in_smallest_unit.py` | Corrects the stored amounts of transactions in currencies whose smallest unit is not a hundredth. Changes no accounting entry |
+
 ### How Migrations Work
 
 1. **Initial Install**: Odoo creates tables from model definitions (Python ORM)

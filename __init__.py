@@ -59,7 +59,7 @@ def post_init_hook(env):
 
         # Run database migrations
         cr = env.cr
-        version = env.registry.version if hasattr(env, "registry") else "18.0.1.0.0"
+        version = env.registry.version if hasattr(env, "registry") else "18.0.1.1.0"
         run_migrations(cr, version)
         _logger.info("Database migrations completed successfully")
     except Exception as e:

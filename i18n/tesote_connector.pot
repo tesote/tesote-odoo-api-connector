@@ -15,103 +15,115 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "Test Connection"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "Import Accounts"
 msgstr ""
 
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Import Started"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Account import has been started in the background. Check the sync logs for progress."
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "Sync All Transactions"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "API Configuration"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "Rate Limiting"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "Synchronization"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Connection successful!\nClient: %s\nEnvironment: %s"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Success"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Connection failed: %s"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Only one Tesote Backend configuration is allowed. Please edit the existing configuration."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Only one Tesote Backend configuration is allowed."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "No accounts to sync. Please import accounts first."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Imported %d accounts"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Import failed: %s"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Sync Complete"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_backend.py:0
 #, python-format
 msgid "Transactions synced: %(added)d added, %(modified)d modified, %(removed)d removed"
@@ -158,12 +170,12 @@ msgid "Transaction Analysis"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_form
 msgid "Sync from Tesote"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_form
 msgid "Import Transactions"
 msgstr ""
 
@@ -173,274 +185,297 @@ msgid "Tesote Transactions"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Webhook Configuration"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Test Webhook"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Verify Signature"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Regenerate Secret"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Show Configuration"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Endpoint Configuration"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Event Subscriptions"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Verification Status"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Statistics"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Configuration Details"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Recent Events"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
 msgid "Monitoring Alerts"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Search Webhook Configurations"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Enabled"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Disabled"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Verified"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Failed"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Group By"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Backend"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_search
 msgid "Status"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
 msgid "Webhook Secret Key"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
 msgid "Webhook Endpoint"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
 msgid "Authentication"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_secret_wizard_form
 msgid "Close"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Only one webhook configuration is allowed. Please edit the existing configuration."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "No backend configuration found. Please configure the backend first."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Please enable webhook configuration first"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Webhook Test"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Test webhook event created successfully! Check the webhook events for results."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Signature verification successful"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Signature verification failed"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Signature Verification"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Secret Regenerated"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Webhook secret key has been regenerated successfully"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Webhook Configuration Details"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_event.py:0
 #, python-format
 msgid "Can only retry failed webhook events"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_event.py:0
 #, python-format
 msgid "Only failed events can be retried"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_event.py:0
 #, python-format
 msgid "Webhook Payload"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_event.py:0
 #, python-format
 msgid "Event Marked as Completed"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_event.py:0
 #, python-format
 msgid "The webhook event has been manually marked as completed"
 msgstr ""
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_webhook_config_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_webhook_config_form
 msgid "Webhook Configuration"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Only one webhook configuration is allowed. Please edit the existing configuration."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Secret Regenerated"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Webhook Test"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Test webhook event created successfully! Check the webhook events for results."
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Signature Verification"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Signature verification successful"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_webhook_config.py:0
 #, python-format
 msgid "Signature verification failed"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_webhook_event_list
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_webhook_event_list
 msgid "Webhook Events"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_webhook_event_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_webhook_event_form
 msgid "Event Details"
 msgstr ""
 
@@ -457,37 +492,37 @@ msgstr ""
 #. module: tesote_connector
 #: model:ir.actions.act_window,name:tesote_connector.action_tesote_account_mapping
 #: model:ir.ui.menu,name:tesote_connector.menu_tesote_account_mapping
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_tree
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_tree
 msgid "Account Mapping"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
 msgid "Search Accounts to Map"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
 msgid "Not Mapped"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
 msgid "Mapped"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_search
 msgid "Bank"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_tree
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_tree
 msgid "All accounts are mapped!"
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_tree
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_account_mapping_tree
 msgid "Link Tesote accounts to Odoo accounting accounts to enable journal entry creation."
 msgstr ""
 
@@ -502,18 +537,204 @@ msgid "Account used for balance adjustment entries when syncing Tesote balances 
 msgstr ""
 
 #. module: tesote_connector
-#: model:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
+#: model_terms:ir.ui.view,arch_db:tesote_connector.view_tesote_backend_form
 msgid "Balance Sync"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_account.py:0
 #, python-format
 msgid "Tesote balance adjustment"
 msgstr ""
 
 #. module: tesote_connector
+#. odoo-python
 #: code:addons/tesote_connector/models/tesote_account.py:0
 #, python-format
 msgid "Balance adjustment for Tesote account %(account)s"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__balance_received
+msgid "Balance Received"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_account__balance_received
+msgid "Whether Tesote sent a balance the last time the account was read. Without it the balance shown is not one, and no entry is posted from it."
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_webhook_event__next_retry_at
+msgid "Next Retry At"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_webhook_event__next_retry_at
+msgid "When a failed event is tried again. Empty when its attempts are used up"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "Tesote sent no balance for it. Turn balances in the API on in Tesote"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "Tesote keeps it in %(tesote)s and the Odoo account is in %(odoo)s"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "an unknown currency"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/res_currency.py:0
+#, python-format
+msgid "Odoo has no exchange rate for %(currency)s on %(date)s or before"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+#, python-format
+msgid "Sync Incomplete"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_webhook_secret_wizard.py:0
+msgid ""
+"\n"
+"        <p><strong>How to configure webhooks in equipo.tesote.com:</strong></p>\n"
+"        <ol>\n"
+"            <li>Copy the <strong>Webhook URL</strong> above</li>\n"
+"            <li>Go to <a href=\"https://equipo.tesote.com\" target=\"_blank\">equipo.tesote.com</a></li>\n"
+"            <li>Navigate to Settings → Integrations → Webhooks</li>\n"
+"            <li>Create a new webhook or edit existing one</li>\n"
+"            <li>Paste the <strong>Webhook URL</strong> in the endpoint field</li>\n"
+"            <li>Select the events you want to subscribe to</li>\n"
+"            <li>Save your webhook configuration</li>\n"
+"            <li>Open it, copy the secret key that Tesote shows and paste it in the\n"
+"            <strong>Secret Key</strong> of the webhook settings in Odoo</li>\n"
+"        </ol>\n"
+"        <p><em>Keep this secret key secure and do not share it publicly.</em></p>\n"
+"        "
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+#, python-format
+msgid "%(accounts)d accounts synced: %(added)d transactions added, %(modified)d modified, %(removed)d removed"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+#, python-format
+msgid "%s accounts imported"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+#, python-format
+msgid "%s balance entries posted"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+msgid "No balance entry was posted for:"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_backend.py:0
+msgid "Not complete:"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/components/transaction_sync.py:0
+#, python-format
+msgid "%s: Tesote continued after transactions it had already sent to this API token, and some of them may be missing here. To read them, create a new API token in Tesote, empty the Sync Cursor of the account and sync again"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/components/transaction_sync.py:0
+#, python-format
+msgid "%s: there are more transactions, the next sync continues from here"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/components/transaction_sync.py:0
+#, python-format
+msgid "%s: transactions older than the period Tesote serves were not read"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/components/transaction_sync.py:0
+msgid "Tesote announced more pages without a new cursor"
+msgstr ""
+
+#. module: tesote_connector
+#. odoo-python
+#: code:addons/tesote_connector/models/tesote_account.py:0
+#, python-format
+msgid "The Odoo account is linked to %s too. Link each one to an Odoo account of its own"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__page_to_store
+msgid "Page To Store"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_account__page_to_store
+msgid "Transactions that Tesote sent and that could not be stored yet"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_account__sync_cursor
+msgid "Sync Cursor"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_webhook_config__secret_key
+#: model:ir.model.fields,field_description:tesote_connector.field_tesote_webhook_secret_wizard__secret_key
+msgid "Secret Key"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_webhook_config__secret_key
+msgid "Secret key for HMAC-SHA256 signature verification. Paste here the one that Tesote shows for the webhook"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.model.fields,help:tesote_connector.field_tesote_webhook_secret_wizard__secret_key
+msgid "It must be the one that Tesote shows for the webhook"
+msgstr ""
+
+#. module: tesote_connector
+#: model_terms:ir.ui.view,arch_db:tesote_connector.tesote_webhook_config_form
+msgid "Paste here the secret key that Tesote shows for the webhook"
+msgstr ""
+
+#. module: tesote_connector
+#: model:ir.actions.server,name:tesote_connector.ir_cron_webhook_process_events_ir_actions_server
+msgid "Tesote: Process Webhook Events"
 msgstr ""

@@ -1,0 +1,37 @@
+#!/bin/bash
+# Installs the module in a real Odoo 18, on an empty database, and runs tests/real_odoo in it.
+# Needs only Docker. Touches nothing of the development environment: its containers have their own
+# names, publish no port and are removed at the end.
+#
+# Usage: bin/test-odoo [test tags]     e.g. bin/test-odoo :TestBalanceEntry
+set -euo pipefail
+
+run="tesote-test-odoo-$$"
+log="$(mktemp)"
+module_path="$(cd "$(dirname "$0")/.." && pwd)"
+
+cleanup() {
+    docker rm -f "$run-odoo" "$run-db" > /dev/null 2>&1 || true
+    docker network rm "$run" > /dev/null 2>&1 || true
+    rm -f "$log"
+}
+trap cleanup EXIT
+
+docker network create "$run" > /dev/null
+docker run -d --name "$run-db" --network "$run" --tmpfs /var/lib/postgresql/data \
+    -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres \
+    postgres:15-alpine -c fsync=off > /dev/null
+
+# The image waits up to 30 seconds for the database
+docker run --rm --name "$run-odoo" --network "$run" \
+    -v "$module_path:/mnt/extra-addons/tesote_connector:ro" \
+    -e HOST="$run-db" -e USER=odoo -e PASSWORD=odoo \
+    odoo:18.0 odoo -d tesote_test -i tesote_connector --without-demo=all \
+    --test-tags "/tesote_connector${1:-}" --stop-after-init --log-level=warn \
+    --log-handler=odoo.tests.result:INFO --log-handler=odoo.tests.stats:INFO 2>&1 | tee "$log"
+
+# Odoo is content with a run that found no test
+if ! grep -qE "of [1-9][0-9]* tests when loading" "$log"; then
+    echo "No test ran" >&2
+    exit 1
+fi

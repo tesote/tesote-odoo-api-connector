@@ -41,3 +41,13 @@ jobs:
           uv run python -c "import ast; ast.parse(open('components/adapter.py').read())"
           uv run python -c "import ast; ast.parse(open('models/tesote_backend.py').read())"
           echo "✅ Python syntax valid"
+
+  odoo:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    name: Real Odoo 18
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the module in Odoo and run its tests
+        run: bin/test-odoo

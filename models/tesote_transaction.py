@@ -13,8 +13,10 @@ from odoo.exceptions import UserError
 
 # Handle both package and direct imports for testing
 try:
+    from ..components.mapper import amount_from_tesote
     from ..utils.colored_logger import get_logger
 except ImportError:
+    from components.mapper import amount_from_tesote
     from utils.colored_logger import get_logger
 
 _logger = get_logger(__name__, category="sync")
@@ -55,10 +57,9 @@ class TesoteTransaction(models.Model):
         readonly=True,
     )
 
-    amount = fields.Float(
+    amount = fields.Monetary(
         string="Amount",
         required=True,
-        digits="Account",
         help="Transaction amount (negative for debits)",
     )
 
@@ -162,74 +163,29 @@ class TesoteTransaction(models.Model):
             "narration": self.description or self.name,
         }
 
-        # Create move lines
+        # Both lines carry the amount in the transaction's currency and its value in the company's
+        company = self.backend_id.company_id
+        amount = abs(self.amount)
+        balance = self.currency_id._tesote_convert(amount, company, self.transaction_date)
         debit_account, credit_account = self._get_accounts()
-
-        if self.amount > 0:
-            # Income
-            lines = [
-                (
-                    0,
-                    0,
-                    {
-                        "account_id": debit_account.id,
-                        "debit": abs(self.amount),
-                        "credit": 0,
-                        "name": self.name,
-                        "partner_id": (
-                            self.account_id.partner_id.id if self.account_id.partner_id else False
-                        ),
-                    },
-                ),
-                (
-                    0,
-                    0,
-                    {
-                        "account_id": credit_account.id,
-                        "debit": 0,
-                        "credit": abs(self.amount),
-                        "name": self.name,
-                        "partner_id": (
-                            self.account_id.partner_id.id if self.account_id.partner_id else False
-                        ),
-                    },
-                ),
-            ]
-        else:
-            # Expense
-            lines = [
-                (
-                    0,
-                    0,
-                    {
-                        "account_id": credit_account.id,
-                        "debit": 0,
-                        "credit": abs(self.amount),
-                        "name": self.name,
-                        "partner_id": (
-                            self.account_id.partner_id.id if self.account_id.partner_id else False
-                        ),
-                    },
-                ),
-                (
-                    0,
-                    0,
-                    {
-                        "account_id": debit_account.id,
-                        "debit": abs(self.amount),
-                        "credit": 0,
-                        "name": self.name,
-                        "partner_id": (
-                            self.account_id.partner_id.id if self.account_id.partner_id else False
-                        ),
-                    },
-                ),
-            ]
-
-        move_vals["line_ids"] = lines
+        move_vals["line_ids"] = [
+            (
+                0,
+                0,
+                {
+                    "account_id": account.id,
+                    "currency_id": self.currency_id.id,
+                    "amount_currency": sign * amount,
+                    "balance": sign * balance,
+                    "name": self.name,
+                    "partner_id": self.account_id.partner_id.id,
+                },
+            )
+            for account, sign in ((debit_account, 1), (credit_account, -1))
+        ]
 
         # Create and post move
-        move = self.env["account.move"].create(move_vals)
+        move = self.env["account.move"].with_company(company).create(move_vals)
         move.action_post()
 
         # Link to transaction
@@ -249,7 +205,7 @@ class TesoteTransaction(models.Model):
             [
                 ("type", "=", "bank"),
                 ("company_id", "=", self.backend_id.company_id.id),
-                ("code", "=", "TESOTE"),
+                ("code", "=", "TESOT"),
             ],
             limit=1,
         )
@@ -258,7 +214,7 @@ class TesoteTransaction(models.Model):
             journal = self.env["account.journal"].create(
                 {
                     "name": "Tesote Bank",
-                    "code": "TESOTE",
+                    "code": "TESOT",  # Odoo keeps five characters
                     "type": "bank",
                     "company_id": self.backend_id.company_id.id,
                 }
@@ -273,65 +229,20 @@ class TesoteTransaction(models.Model):
         Returns:
             Tuple of (debit_account, credit_account)
         """
-        # Get bank account
-        bank_account = self.env["account.account"].search(
-            [
-                ("code", "=", "512000"),  # Bank account
-                ("company_id", "=", self.backend_id.company_id.id),
-            ],
-            limit=1,
-        )
+        bank_account = self._find_company_account("512000", "asset_cash")
 
-        if not bank_account:
-            bank_account = self.env["account.account"].search(
-                [
-                    ("account_type", "=", "asset_cash"),
-                    ("company_id", "=", self.backend_id.company_id.id),
-                ],
-                limit=1,
-            )
-
-        # Get income/expense account based on amount
         if self.amount > 0:
-            # Income
-            other_account = self.env["account.account"].search(
-                [
-                    ("code", "=", "700000"),  # Sales account
-                    ("company_id", "=", self.backend_id.company_id.id),
-                ],
-                limit=1,
-            )
+            return bank_account, self._find_company_account("700000", "income")
+        return self._find_company_account("600000", "expense"), bank_account
 
-            if not other_account:
-                other_account = self.env["account.account"].search(
-                    [
-                        ("account_type", "=", "income"),
-                        ("company_id", "=", self.backend_id.company_id.id),
-                    ],
-                    limit=1,
-                )
-
-            return bank_account, other_account
-        else:
-            # Expense
-            other_account = self.env["account.account"].search(
-                [
-                    ("code", "=", "600000"),  # Purchase account
-                    ("company_id", "=", self.backend_id.company_id.id),
-                ],
-                limit=1,
-            )
-
-            if not other_account:
-                other_account = self.env["account.account"].search(
-                    [
-                        ("account_type", "=", "expense"),
-                        ("company_id", "=", self.backend_id.company_id.id),
-                    ],
-                    limit=1,
-                )
-
-            return other_account, bank_account
+    def _find_company_account(self, code, account_type):
+        """The company's account with that code, or else its first one of that type."""
+        company = self.backend_id.company_id
+        Account = self.env["account.account"].with_company(company)
+        company_domain = Account._check_company_domain(company)
+        return Account.search([*company_domain, ("code", "=", code)], limit=1) or Account.search(
+            [*company_domain, ("account_type", "=", account_type)], limit=1
+        )
 
     @api.model
     def _parse_date(self, date_string):
@@ -414,7 +325,7 @@ class TesoteTransaction(models.Model):
             "backend_id": account.backend_id.id,  # Explicitly set backend_id
             "tesote_id": data["transaction_id"],
             "name": data.get("name", "Transaction"),
-            "amount": data.get("amount", 0.0),
+            "amount": amount_from_tesote(data),
             "currency_id": currency.id,
             "transaction_date": self._parse_date(data.get("date")),
             "status": status,
@@ -449,7 +360,7 @@ class TesoteTransaction(models.Model):
 
         vals = {
             "name": data.get("name", "Transaction"),
-            "amount": data.get("amount", 0.0),
+            "amount": amount_from_tesote(data),
             "transaction_date": TesoteTransaction._parse_date(data.get("date")),
             "status": status,
             "description": data.get("name"),

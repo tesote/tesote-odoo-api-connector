@@ -30,7 +30,11 @@ class TesoteWebhookConfig(models.Model):
         help="Generated endpoint URL for receiving webhooks",
     )
     secret_key = fields.Char(
-        string="Secret Key", required=True, help="Secret key for HMAC-SHA256 signature verification"
+        string="Secret Key",
+        required=True,
+        groups="account.group_account_manager",
+        help="Secret key for HMAC-SHA256 signature verification. "
+        "Paste here the one that Tesote shows for the webhook",
     )
     enabled = fields.Boolean(string="Enabled", default=False, help="Enable webhook processing")
 

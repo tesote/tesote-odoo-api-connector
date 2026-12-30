@@ -9,6 +9,9 @@ This file must be imported/executed before any Odoo imports.
 import sys
 from unittest.mock import MagicMock
 
+# These need a real Odoo: bin/test-odoo
+collect_ignore = ["real_odoo"]
+
 # Mock Odoo modules BEFORE any imports - this is critical!
 # These mocks must be set up before any module tries to import from odoo
 sys.modules["odoo"] = MagicMock()
@@ -18,13 +21,20 @@ sys.modules["odoo.fields"] = MagicMock()
 sys.modules["odoo.api"] = MagicMock()
 sys.modules["odoo.tools"] = MagicMock()
 sys.modules["odoo.http"] = MagicMock()
+sys.modules["werkzeug"] = MagicMock()  # comes with Odoo
+sys.modules["werkzeug.exceptions"] = MagicMock()
+sys.modules["werkzeug.wrappers"] = MagicMock()
 
 
 # Create mock classes
 class MockModel:
     """Mock Odoo Model class."""
 
-    pass
+    def check_access(self, operation):
+        """Everybody may do everything here. tests/real_odoo tests who may do what."""
+
+    def with_company(self, company):
+        return self
 
 
 class MockFields:
@@ -34,6 +44,7 @@ class MockFields:
     Text = MagicMock()
     Integer = MagicMock()
     Float = MagicMock()
+    Monetary = MagicMock()
     Boolean = MagicMock()
     Date = MagicMock()
     Datetime = MagicMock()
@@ -98,11 +109,27 @@ sys.modules["odoo"].http = MockHttp()
 
 
 # Mock the translation function
-def mock_translate(text, **kwargs):
-    """Mock translation function with keyword argument support."""
-    if kwargs:
-        return text % kwargs
+def mock_translate(text, *args, **kwargs):
+    """Mock translation function: like Odoo's it fills in either kind of arguments."""
+    if args or kwargs:
+        return text % (args or kwargs)
     return text
 
 
 sys.modules["odoo"]._ = mock_translate
+
+
+class MockHTTPError(Exception):
+    """What ``abort`` raises: it carries the response."""
+
+    def __init__(self, response):
+        super().__init__(response)
+        self.response = response
+
+
+def mock_abort(response):
+    raise MockHTTPError(response)
+
+
+sys.modules["werkzeug.exceptions"].HTTPException = MockHTTPError
+sys.modules["werkzeug.exceptions"].abort = mock_abort

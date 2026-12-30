@@ -3,7 +3,7 @@
 
 {
     "name": "Tesote Connector",
-    "version": "18.0.1.0.0",
+    "version": "18.0.1.1.0",
     "author": "tesote.com",
     "maintainer": "tesote.com",
     "website": "https://tesote.com/",
@@ -72,7 +72,7 @@ Deployment Support
 * Self-hosted Odoo installations
 * Odoo.sh cloud platform
 * Docker development environment included
-* Comprehensive test suite (112 tests)
+* Comprehensive test suite, with Odoo mocked and in a real Odoo 18
 * Production-ready with comprehensive error handling
 
 Use Cases
